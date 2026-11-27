@@ -8,6 +8,7 @@ from shorts_slop.config import Settings
 from shorts_slop.highlights import (Candidate, build_lines, combine_score, parse_ts, rank_candidates, select,
                                    snap)
 from shorts_slop.layout import Layout, _best_static_face, center_crop, facecam_crop
+from shorts_slop.media import find_offset
 from shorts_slop.metadata import _hashtags, fit_tags
 from shorts_slop.render import build_filter
 from shorts_slop.signals import Signals
@@ -103,6 +104,23 @@ def test_parse_youtube_sound_events():
     assert sig.marks(1, 2)[0] == "SCREAMING"
     assert sig.event_counts(0, 10) == {"SCREAMING": 1, "LAUGHTER": 2}
     assert sig.events_in(7, 10) == []
+
+
+def test_find_offset_by_audio(tmp_path: Path):
+    sr = 16000
+    rng = np.random.default_rng(1)
+    noise = rng.normal(0, 0.1, sr * 60).astype(np.float32)
+    envelope = np.repeat(rng.uniform(0.1, 1.0, 60 * 4), sr // 4).astype(np.float32)  # «речь» с паузами
+    x = noise * envelope
+    full = tmp_path / "full.wav"
+    section = tmp_path / "section.wav"
+    true_start = 20.37
+    for path, data in ((full, x), (section, x[int(true_start * sr):int(45 * sr)])):
+        with wave.open(str(path), "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr)
+            w.writeframes((np.clip(data, -1, 1) * 32767).astype(np.int16).tobytes())
+    found = find_offset(Settings.from_env(), section, full, expected=18.0)
+    assert abs(found - true_start) < 0.01
 
 
 def test_filter_graph():

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -60,12 +61,14 @@ class DB:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
+        # одно соединение на процесс; discovery читает базу из нескольких потоков — всё под блокировкой
+        self.lock = threading.RLock()
         self.conn.executescript(SCHEMA)
 
     # ---- videos ----
     def upsert_video(self, key: str, url: str, info: dict[str, Any]) -> None:
         now = time.time()
-        with self.conn:
+        with self.lock, self.conn:
             self.conn.execute(
                 """INSERT INTO videos(id, url, title, channel, duration, created_at, updated_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -76,17 +79,24 @@ class DB:
             )
 
     def set_video_status(self, key: str, status: str, error: str | None = None) -> None:
-        with self.conn:
+        with self.lock, self.conn:
             self.conn.execute(
                 "UPDATE videos SET status=?, error=?, updated_at=? WHERE id=?",
                 (status, error, time.time(), key),
             )
 
+    def _one(self, sql: str, args: tuple = ()) -> sqlite3.Row | None:
+        with self.lock:
+            return self.conn.execute(sql, args).fetchone()
+
     def get_video(self, key: str) -> sqlite3.Row | None:
-        return self.conn.execute("SELECT * FROM videos WHERE id=?", (key,)).fetchone()
+        return self._one("SELECT * FROM videos WHERE id=?", (key,))
 
     def video_by_url(self, url: str) -> sqlite3.Row | None:
-        return self.conn.execute("SELECT * FROM videos WHERE url=?", (url,)).fetchone()
+        return self._one("SELECT * FROM videos WHERE url=?", (url,))
+
+    def get_clip(self, clip_id: int) -> sqlite3.Row | None:
+        return self._one("SELECT * FROM clips WHERE id=?", (clip_id,))
 
     # ---- clips ----
     def add_clip(self, video_id: str, **fields: Any) -> int:
@@ -94,7 +104,7 @@ class DB:
         now = time.time()
         cols = ["video_id", *fields.keys(), "created_at", "updated_at"]
         vals = [video_id, *fields.values(), now, now]
-        with self.conn:
+        with self.lock, self.conn:
             cur = self.conn.execute(
                 f"INSERT INTO clips({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", vals
             )
@@ -106,7 +116,7 @@ class DB:
             raise ValueError(f"unknown clip columns: {bad}")
         fields["updated_at"] = time.time()
         sets = ", ".join(f"{k}=?" for k in fields)
-        with self.conn:
+        with self.lock, self.conn:
             self.conn.execute(f"UPDATE clips SET {sets} WHERE id=?", (*fields.values(), clip_id))
 
     def clips(self, status: str | None = None, video_id: str | None = None) -> list[sqlite3.Row]:
@@ -118,14 +128,13 @@ class DB:
             q += " AND video_id=?"
             args.append(video_id)
         q += " ORDER BY score DESC, id"
-        return self.conn.execute(q, args).fetchall()
+        with self.lock:
+            return self.conn.execute(q, args).fetchall()
 
     def delete_unpublished_clips(self, video_id: str) -> None:
-        with self.conn:
+        with self.lock, self.conn:
             self.conn.execute("DELETE FROM clips WHERE video_id=? AND status != 'uploaded'", (video_id,))
 
     def last_publish_at(self) -> str | None:
-        row = self.conn.execute(
-            "SELECT MAX(publish_at) FROM clips WHERE status='uploaded' AND publish_at IS NOT NULL"
-        ).fetchone()
+        row = self._one("SELECT MAX(publish_at) FROM clips WHERE status='uploaded' AND publish_at IS NOT NULL")
         return row[0] if row else None

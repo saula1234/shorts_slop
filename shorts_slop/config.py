@@ -49,6 +49,11 @@ class Settings:
     max_height: int
     min_source_duration: int
     keep_source: bool
+    download_mode: str
+    section_pad: float
+    max_source_hours: float
+    auto_max_age_days: float
+    auto_videos_per_run: int
 
     clips_per_video: int
     clip_min_sec: float
@@ -86,6 +91,13 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
+        ffmpeg = _get("FFMPEG_PATH")
+        if ffmpeg:
+            # yt-dlp проверяет ffmpeg для частичного скачивания (download_ranges) через PATH,
+            # игнорируя ffmpeg_location — добавляем папку с ffmpeg в PATH этого процесса
+            ff_dir = str(Path(ffmpeg).parent if Path(ffmpeg).suffix else Path(ffmpeg))
+            if ff_dir not in os.environ.get("PATH", "").split(os.pathsep):
+                os.environ["PATH"] = ff_dir + os.pathsep + os.environ.get("PATH", "")
         return cls(
             data_dir=Path(_get("DATA_DIR", "data")).resolve(),
             ffmpeg=_get("FFMPEG_PATH"),
@@ -108,6 +120,12 @@ class Settings:
             max_height=_int("MAX_HEIGHT", 1080),
             min_source_duration=_int("MIN_SOURCE_DURATION", 300),
             keep_source=_bool("KEEP_SOURCE", True),
+            # sections: качаем только звук, а видео — кусками под найденные клипы (8 ч стрима: ~0.5 ГБ вместо 15+)
+            download_mode=_get("DOWNLOAD_MODE", "sections"),
+            section_pad=_float("SECTION_PAD", 12),
+            max_source_hours=_float("MAX_SOURCE_HOURS", 16),
+            auto_max_age_days=_float("AUTO_MAX_AGE_DAYS", 14),
+            auto_videos_per_run=_int("AUTO_VIDEOS_PER_RUN", 2),
             clips_per_video=_int("CLIPS_PER_VIDEO", 5),
             clip_min_sec=_float("CLIP_MIN_SEC", 15),
             clip_max_sec=_float("CLIP_MAX_SEC", 45),

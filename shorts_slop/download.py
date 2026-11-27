@@ -43,21 +43,27 @@ def trim_info(info: dict[str, Any]) -> dict[str, Any]:
     return {k: info[k] for k in INFO_KEYS if info.get(k) is not None}
 
 
-def list_entries(url: str, settings: Settings, limit: int) -> list[str]:
-    """Последние видео канала/плейлиста (без скачивания)."""
+def list_entries_meta(url: str, settings: Settings, limit: int) -> list[dict[str, Any]]:
+    """Последние видео канала/плейлиста с длительностью и просмотрами (быстро, без полной загрузки info)."""
     opts = {**_base_opts(settings), "noplaylist": False, "extract_flat": "in_playlist", "playlistend": limit}
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(url, download=False)
-    urls = []
+    out = []
     for entry in (info.get("entries") or [])[:limit]:
         if not entry:
             continue
-        if entry.get("live_status") in ("is_live", "is_upcoming"):
-            continue
         u = entry.get("webpage_url") or entry.get("url")
-        if u and u.startswith("http"):
-            urls.append(u)
-    return urls
+        if not u or not u.startswith("http"):
+            continue
+        out.append({"url": u, "title": entry.get("title"), "duration": entry.get("duration"),
+                    "view_count": entry.get("view_count"), "live_status": entry.get("live_status")})
+    return out
+
+
+def list_entries(url: str, settings: Settings, limit: int) -> list[str]:
+    """Последние видео канала/плейлиста (без скачивания)."""
+    return [e["url"] for e in list_entries_meta(url, settings, limit)
+            if e.get("live_status") not in ("is_live", "is_upcoming")]
 
 
 def _find_source(work_dir: Path) -> Path | None:
@@ -113,3 +119,72 @@ def download(url: str, work_dir: Path, settings: Settings) -> tuple[Path, dict[s
     meta = trim_info(info)
     info_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), "utf-8")
     return src, meta
+
+
+# ---------- режим "sections": сначала только звук, потом только нужные куски видео ----------
+
+AUDIO_EXTS = {".m4a", ".webm", ".opus", ".mp3", ".aac", ".ogg", ".mp4", ".ts"}
+
+
+def _find_audio(work_dir: Path) -> Path | None:
+    for p in sorted(work_dir.glob("audio_src.*")):
+        if p.suffix.lower() in AUDIO_EXTS:
+            return p
+    return None
+
+
+def download_audio(url: str, work_dir: Path, settings: Settings) -> tuple[Path, dict[str, Any]]:
+    """Только аудиодорожка (8 ч стрима ≈ 0.5 ГБ вместо 15+ ГБ видео). Идемпотентно."""
+    work_dir.mkdir(parents=True, exist_ok=True)
+    info_path = work_dir / "info.json"
+    existing = _find_audio(work_dir)
+    if existing and info_path.exists():
+        return existing, json.loads(info_path.read_text("utf-8"))
+    opts = {
+        **_base_opts(settings),
+        # у Twitch отдельная дорожка audio_only есть не всегда — тогда самый лёгкий видеоформат
+        "format": "bestaudio[ext=m4a]/bestaudio/worst",
+        "outtmpl": str(work_dir / "audio_src.%(ext)s"),
+        "concurrent_fragment_downloads": 4,
+        "retries": 10,
+        "fragment_retries": 10,
+        "progress_hooks": [_Progress()],
+        "noprogress": True,
+    }
+    log.info("Скачиваю только звук: %s", url)
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.sanitize_info(ydl.extract_info(url, download=True))
+    src = _find_audio(work_dir)
+    if not src:
+        raise RuntimeError(f"yt-dlp не создал аудиофайл в {work_dir}")
+    meta = trim_info(info)
+    info_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), "utf-8")
+    return src, meta
+
+
+def download_section(url: str, start: float, end: float, out_dir: Path, settings: Settings) -> Path:
+    """Кусок видео [start, end] без скачивания всего стрима. Начало режется по ключевому кадру
+    (быстро, без перекодирования), поэтому точное смещение потом меряется по звуку (media.find_offset)."""
+    from yt_dlp.utils import download_range_func
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for p in sorted(out_dir.glob("section*")):
+        if p.suffix.lower() in VIDEO_EXTS:
+            return p
+    h = settings.max_height
+    opts = {
+        **_base_opts(settings),
+        "format": f"bv*[height<={h}][vcodec^=avc1]+ba[ext=m4a]/bv*[height<={h}]+ba/b[height<={h}]/b",
+        "merge_output_format": "mp4",
+        "outtmpl": str(out_dir / "section.%(ext)s"),
+        "download_ranges": download_range_func(None, [(start, end)]),
+        "retries": 10,
+        "fragment_retries": 10,
+        "noprogress": True,
+    }
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        ydl.download([url])
+    for p in sorted(out_dir.glob("section*")):
+        if p.suffix.lower() in VIDEO_EXTS:
+            return p
+    raise RuntimeError(f"yt-dlp не создал кусок видео в {out_dir}")

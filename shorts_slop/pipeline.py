@@ -16,7 +16,7 @@ from shorts_slop.config import Settings
 from shorts_slop.db import DB
 from shorts_slop.highlights import Candidate, build_lines, clip_text, find_highlights
 from shorts_slop.llm import LLM
-from shorts_slop.media import extract_audio
+from shorts_slop.media import extract_audio, find_offset
 from shorts_slop.metadata import build_metadata
 from shorts_slop.layout import choose_layout
 from shorts_slop.render import render_clip, subtitle_margin
@@ -70,9 +70,15 @@ class Pipeline:
 
         work = self.s.videos_dir / key
         try:
-            video_path, meta = dl.download(url, work, self.s)
+            if self.s.download_mode == "sections":
+                audio_src, meta = dl.download_audio(url, work, self.s)
+                video_path = None  # видео докачаем кусками под конкретные клипы
+                wav = extract_audio(self.s, audio_src, work / "audio.wav")
+            else:
+                video_path, meta = dl.download(url, work, self.s)
+                audio_src = None
+                wav = extract_audio(self.s, video_path, work / "audio.wav")
             self.db.set_video_status(key, "downloaded")
-            wav = extract_audio(self.s, video_path, work / "audio.wav")
             transcript = transcribe(wav, work / "transcript.json", self.s)
             self.db.set_video_status(key, "transcribed")
 
@@ -95,8 +101,9 @@ class Pipeline:
         except Exception as e:
             self.db.set_video_status(key, "failed", str(e)[:2000])
             raise
-        return {"key": key, "work": work, "video": video_path, "wav": wav, "meta": meta,
-                "transcript": transcript, "lang": lang, "candidates": cands}
+        return {"key": key, "url": meta.get("webpage_url") or url, "work": work, "video": video_path,
+                "audio_src": audio_src, "wav": wav, "meta": meta, "transcript": transcript, "lang": lang,
+                "candidates": cands}
 
     # ---------- полный цикл ----------
 
@@ -119,11 +126,25 @@ class Pipeline:
         self.log_cost()
 
         if not self.s.keep_source:
-            for p in (a["video"], a["wav"]):
-                Path(p).unlink(missing_ok=True)
+            for p in (a["video"], a["audio_src"], a["wav"]):
+                if p:
+                    Path(p).unlink(missing_ok=True)
         if upload:
             self.upload_pending()
         return clip_ids
+
+    def _clip_source(self, a: dict, c: Candidate, clip_dir: Path) -> tuple[Path, float]:
+        """Файл, из которого рендерим клип, и его смещение в секундах исходника.
+        full: весь исходник, смещение 0. sections: кусок с запасом SECTION_PAD, смещение меряем по звуку."""
+        if a["video"] is not None:
+            return a["video"], 0.0
+        want = max(0.0, c.start - self.s.section_pad)
+        section = dl.download_section(a["url"], want, c.end + self.s.section_pad, clip_dir, self.s)
+        offset = find_offset(self.s, section, a["wav"], want)
+        if c.start - offset < 0:
+            raise RuntimeError(f"кусок начинается позже клипа ({offset:.1f} > {c.start:.1f})")
+        log.info("  кусок видео: %s, начало %.2f c (запрашивали %.2f)", section.name, offset, want)
+        return section, offset
 
     def log_cost(self) -> None:
         if self._llm is not None:
@@ -132,7 +153,7 @@ class Pipeline:
     def rerender(self, clip_ids: list[int] | None = None) -> list[int]:
         """Пересобрать видео уже найденных клипов (раскладка/субтитры/кодек), не трогая моменты
         и метаданные и без вызовов LLM. Без clip_ids — все не загруженные клипы."""
-        rows = ([self.db.conn.execute("SELECT * FROM clips WHERE id=?", (i,)).fetchone() for i in clip_ids]
+        rows = ([self.db.get_clip(i) for i in clip_ids]
                 if clip_ids else [r for r in self.db.clips() if r["status"] in ("rendered", "failed")])
         done = []
         cache: dict[str, tuple[Path, dict]] = {}
@@ -141,21 +162,26 @@ class Pipeline:
                 continue
             work = self.s.videos_dir / r["video_id"]
             if r["video_id"] not in cache:
-                src = dl._find_source(work)
-                if not src:
-                    log.warning("Клип #%d: исходник удалён (KEEP_SOURCE=false?) — пропуск", r["id"])
-                    continue
-                cache[r["video_id"]] = (src, json.loads((work / "transcript.json").read_text("utf-8")))
-            src, transcript = cache[r["video_id"]]
+                cache[r["video_id"]] = (dl._find_source(work),
+                                        json.loads((work / "transcript.json").read_text("utf-8")))
+            full_src, transcript = cache[r["video_id"]]
             clip_dir = work / "clips" / f"{r['id']:05d}"
+            meta_path = clip_dir / "meta.json"
+            m = json.loads(meta_path.read_text("utf-8")) if meta_path.exists() else {}
+            if full_src:
+                src, offset = full_src, 0.0
+            elif m.get("source_file") and Path(m["source_file"]).exists():
+                src, offset = Path(m["source_file"]), float(m.get("source_offset", 0.0))
+            else:
+                log.warning("Клип #%d: исходника нет (KEEP_SOURCE=false или кусок удалён) — пропуск", r["id"])
+                continue
             try:
-                layout = choose_layout(self.s, src, r["start"], r["end"])
+                layout = choose_layout(self.s, src, r["start"] - offset, r["end"] - offset)
                 ass = write_ass(transcript, r["start"], r["end"], clip_dir / "subs.ass", self.s,
                                 margin_v=subtitle_margin(self.s, layout))
-                out = render_clip(self.s, src, r["start"], r["end"], ass, clip_dir / "short.mp4", layout)
-                meta_path = clip_dir / "meta.json"
-                if meta_path.exists():
-                    m = json.loads(meta_path.read_text("utf-8"))
+                out = render_clip(self.s, src, r["start"] - offset, r["end"] - offset, ass,
+                                  clip_dir / "short.mp4", layout)
+                if m:
                     m["layout"] = layout.to_dict()
                     meta_path.write_text(json.dumps(m, ensure_ascii=False, indent=2), "utf-8")
                 self.db.update_clip(r["id"], status="rendered" if r["title"] else r["status"],
@@ -175,13 +201,16 @@ class Pipeline:
         clip_dir = a["work"] / "clips" / f"{cid:05d}"
         try:
             md = build_metadata(self.llm, c, clip_text(lines, c.start, c.end), a["meta"], a["lang"])
-            layout = choose_layout(self.s, a["video"], c.start, c.end)
+            src, offset = self._clip_source(a, c, clip_dir)
+            layout = choose_layout(self.s, src, c.start - offset, c.end - offset)
+            # субтитры считаются от абсолютного времени транскрипта — смещение куска на них не влияет
             ass = write_ass(a["transcript"], c.start, c.end, clip_dir / "subs.ass", self.s,
                             margin_v=subtitle_margin(self.s, layout))
-            out = render_clip(self.s, a["video"], c.start, c.end, ass, clip_dir / "short.mp4", layout)
+            out = render_clip(self.s, src, c.start - offset, c.end - offset, ass, clip_dir / "short.mp4", layout)
             (clip_dir / "meta.json").write_text(
                 json.dumps({**md, "candidate": c.to_dict(), "layout": layout.to_dict(),
-                            "source": a["meta"].get("webpage_url")}, ensure_ascii=False, indent=2), "utf-8")
+                            "source": a["meta"].get("webpage_url"), "source_file": str(src),
+                            "source_offset": offset}, ensure_ascii=False, indent=2), "utf-8")
             self.db.update_clip(cid, status="rendered", file_path=str(out), title=md["title"],
                                 description=md["description"], tags=json.dumps(md["tags"], ensure_ascii=False))
             log.info("Клип #%d готов: «%s» -> %s", cid, md["title"], out)
@@ -238,7 +267,39 @@ class Pipeline:
             uploaded.append(vid)
         return uploaded
 
-    # ---------- автоматический режим ----------
+    # ---------- полностью автоматический режим ----------
+
+    def auto(self, sources_file: Path, videos: int | None = None, upload: bool = True) -> dict[str, int]:
+        """Выбрать популярные свежие видео из источников → нарезать → загрузить (с расписанием)."""
+        from shorts_slop.discovery import discover, mark_used
+
+        target = videos or self.s.auto_videos_per_run
+        log.info("Ищу видео в источниках из %s...", sources_file)
+        picks = discover(self.s, self.db, sources_file)
+        if not picks:
+            log.info("Новых подходящих видео нет")
+        done = clips = 0
+        for p in picks:
+            if done >= target:
+                break
+            log.info("▶ [%s] %s (x%.2f от обычного)", p.source, p.title[:80], p.relative)
+            try:
+                ids = self.process(p.url, max_clips=p.opts.get("max_clips"), category_id=p.opts.get("category_id"))
+            except Skip as e:
+                log.info("Пропуск: %s", e)
+                continue
+            except Exception:
+                log.exception("Не удалось обработать %s", p.url)
+                continue
+            mark_used(self.s, p.source)
+            done += 1
+            clips += len(ids)
+        uploaded = self.upload_pending() if upload else []
+        log.info("Итог прогона: видео %d, новых клипов %d, загружено %d, в очереди %d",
+                 done, clips, len(uploaded), len(self.db.clips(status="rendered")))
+        return {"videos": done, "clips": clips, "uploaded": len(uploaded)}
+
+    # ---------- автоматический режим (старый: все новые видео источников) ----------
 
     def watch_once(self, sources_file: Path, upload: bool = False) -> None:
         cfg = yaml.safe_load(sources_file.read_text("utf-8")) or {}

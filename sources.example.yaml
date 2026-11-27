@@ -1,22 +1,35 @@
-# Скопируйте в sources.yaml и впишите свои источники.
-# Для `shorts watch`: берём последние `lookback` видео каждого источника и обрабатываем новые.
+# Источники для `shorts auto` (и `shorts watch`). Скопируйте в sources.yaml.
+#
+# Тематика: англоязычные игровые / IRL-стримеры с яркими реакциями (под это заточены
+# раскладка «вебка сверху + игра снизу», метки SCREAMING/LAUGHTER и промпты).
+# YouTube-источники предпочтительнее Twitch: у них есть heatmap «самые пересматриваемые»
+# и автосубтитры со звуковыми событиями.
+#
+# `shorts auto` берёт последние `lookback` записей каждого источника, оценивает популярность
+# относительно обычного уровня стримера и обрабатывает лучшие, чередуя источники по кругу.
 
 defaults:
-  lookback: 3          # сколько последних видео проверять
-  max_clips: 3         # сколько шортсов делать из одного видео
+  lookback: 5          # сколько последних видео источника рассматривать
+  max_clips: 3         # шортсов из одного видео
   category_id: "20"    # 20 Gaming, 24 Entertainment
+  # max_age_days: 14   # старше — не берём (по умолчанию AUTO_MAX_AGE_DAYS)
 
 sources:
-  # YouTube: используйте вкладку /streams или /videos, а не корень канала
-  - name: example-youtube-streams
-    url: "https://www.youtube.com/@SOME_CHANNEL/streams"
+  - name: IShowSpeed
+    url: "https://www.youtube.com/@IShowSpeed/streams"
 
-  # Twitch: архив трансляций
-  - name: example-twitch-vods
-    url: "https://www.twitch.tv/SOME_CHANNEL/videos?filter=archives&sort=time"
-    max_clips: 5
+  - name: Kai Cenat Live         # смонтированные записи эфиров Kai Cenat
+    url: "https://www.youtube.com/@KaiCenatLive/videos"
 
-  # Подкаст
-  - name: example-podcast
-    url: "https://www.youtube.com/@SOME_PODCAST/videos"
+  - name: Jynxzi
+    url: "https://www.youtube.com/@Jynxzi/streams"
+
+  - name: Agent 00
+    url: "https://www.youtube.com/@Agent00/streams"
     category_id: "24"
+
+  - name: CaseOh                 # записи только на Twitch
+    url: "https://www.twitch.tv/caseoh_/videos?filter=archives&sort=time"
+
+  - name: Lacy
+    url: "https://www.twitch.tv/lacy/videos?filter=archives&sort=time"

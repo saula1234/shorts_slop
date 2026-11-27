@@ -115,6 +115,30 @@ def list_clips(status: Optional[str] = typer.Option(None, "--status", "-s",
 
 
 @app.command()
+def auto(sources: Path = typer.Option(Path("sources.yaml"), "--sources"),
+         videos: Optional[int] = typer.Option(None, "--videos", "-n", help="Сколько видео обработать за прогон"),
+         no_upload: bool = typer.Option(False, "--no-upload", help="Только нарезать, не загружать"),
+         dry_run: bool = typer.Option(False, "--dry-run", help="Только показать, что было бы выбрано")) -> None:
+    """Полный автомат: выбрать популярные свежие видео из sources.yaml → нарезать → загрузить."""
+    if not sources.exists():
+        console.print(f"[red]Нет {sources}[/red] — скопируйте sources.example.yaml")
+        raise typer.Exit(1)
+    p = _pipeline()
+    if dry_run:
+        from shorts_slop.discovery import discover
+
+        t = Table(title="Кандидаты (в порядке обработки)")
+        for col in ("#", "source", "x обычного", "просмотры", "часов назад", "title"):
+            t.add_column(col)
+        for i, pk in enumerate(discover(p.s, p.db, sources)[:15], 1):
+            t.add_row(str(i), pk.source, f"{pk.relative:.2f}", f"{pk.views:,}", f"{pk.age_hours:.0f}", pk.title[:60])
+        console.print(t)
+        return
+    r = p.auto(sources, videos=videos, upload=not no_upload)
+    console.print(f"[green]Готово:[/green] видео {r['videos']}, клипов {r['clips']}, загружено {r['uploaded']}")
+
+
+@app.command()
 def watch(sources: Path = typer.Option(Path("sources.yaml"), "--sources"),
           once: bool = typer.Option(False, "--once", help="Один проход (для cron/Планировщика задач)"),
           interval: int = typer.Option(60, "--interval", help="Минут между проходами"),
