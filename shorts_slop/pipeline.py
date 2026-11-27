@@ -1,0 +1,210 @@
+"""Оркестрация: URL -> скачать -> транскрипт -> сигналы -> LLM -> рендер -> (загрузка)."""
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from shorts_slop import download as dl
+from shorts_slop.config import Settings
+from shorts_slop.db import DB
+from shorts_slop.highlights import Candidate, build_lines, clip_text, find_highlights
+from shorts_slop.llm import LLM
+from shorts_slop.media import extract_audio
+from shorts_slop.metadata import build_metadata
+from shorts_slop.render import render_clip
+from shorts_slop.signals import Signals
+from shorts_slop.subtitles import write_ass
+from shorts_slop.transcribe import transcribe
+
+log = logging.getLogger(__name__)
+
+LIVE_STATUSES = {"is_live", "is_upcoming", "post_live"}
+
+
+class Skip(Exception):
+    pass
+
+
+class Pipeline:
+    def __init__(self, settings: Settings):
+        self.s = settings
+        self.db = DB(settings.db_path)
+        self._llm: LLM | None = None
+
+    @property
+    def llm(self) -> LLM:
+        if self._llm is None:
+            self._llm = LLM(self.s)
+        return self._llm
+
+    def _lang(self, transcript: dict) -> str:
+        if self.s.output_language != "auto":
+            return self.s.output_language
+        return transcript.get("language") or "en"
+
+    # ---------- анализ ----------
+
+    def analyze(self, url: str, max_clips: int | None = None, force: bool = False) -> dict[str, Any]:
+        """Скачивание + транскрипт + поиск моментов. Каждый шаг кешируется в data/videos/<key>/."""
+        info = dl.probe(url, self.s)
+        key = dl.video_key(info)
+        if info.get("live_status") in LIVE_STATUSES:
+            raise Skip(f"{key}: трансляция ещё идёт / не обработана ({info.get('live_status')})")
+        existing = self.db.get_video(key)
+        if existing and existing["status"] == "done" and not force:
+            raise Skip(f"{key}: уже обработано (используйте --force)")
+
+        self.db.upsert_video(key, url, info)
+        duration = info.get("duration") or 0
+        if duration and duration < self.s.min_source_duration:
+            self.db.set_video_status(key, "skipped", f"too short: {duration}s")
+            raise Skip(f"{key}: слишком короткое видео ({duration:.0f} c)")
+
+        work = self.s.videos_dir / key
+        try:
+            video_path, meta = dl.download(url, work, self.s)
+            self.db.set_video_status(key, "downloaded")
+            wav = extract_audio(self.s, video_path, work / "audio.wav")
+            transcript = transcribe(wav, work / "transcript.json", self.s)
+            self.db.set_video_status(key, "transcribed")
+
+            signals = Signals.build(wav, meta.get("heatmap"), transcript.get("duration"))
+            if meta.get("heatmap"):
+                log.info("Есть YouTube heatmap (Most replayed) — используем как сигнал")
+            lang = self._lang(transcript)
+            cands = find_highlights(transcript, signals, meta, self.llm, self.s,
+                                    max_clips or self.s.clips_per_video, lang)
+            (work / "highlights.json").write_text(
+                json.dumps([c.to_dict() for c in cands], ensure_ascii=False, indent=2), "utf-8"
+            )
+            self.db.set_video_status(key, "analyzed")
+        except Exception as e:
+            self.db.set_video_status(key, "failed", str(e)[:2000])
+            raise
+        return {"key": key, "work": work, "video": video_path, "wav": wav, "meta": meta,
+                "transcript": transcript, "lang": lang, "candidates": cands}
+
+    # ---------- полный цикл ----------
+
+    def process(self, url: str, max_clips: int | None = None, upload: bool = False,
+                category_id: str | None = None, force: bool = False) -> list[int]:
+        a = self.analyze(url, max_clips=max_clips, force=force)
+        key = a["key"]
+        if force:
+            self.db.delete_unpublished_clips(key)
+        lines = build_lines(a["transcript"])
+        clip_ids = []
+        for c in a["candidates"]:
+            cid = self._make_clip(key, c, a, lines, category_id or self.s.youtube_category_id)
+            if cid:
+                clip_ids.append(cid)
+        self.db.set_video_status(key, "done")
+
+        if not self.s.keep_source:
+            for p in (a["video"], a["wav"]):
+                Path(p).unlink(missing_ok=True)
+        if upload:
+            self.upload_pending()
+        return clip_ids
+
+    def _make_clip(self, key: str, c: Candidate, a: dict, lines: list[dict], category_id: str) -> int | None:
+        cid = self.db.add_clip(
+            key, start=c.start, end=c.end, score=c.score, llm_score=c.llm_score, audio_score=c.audio,
+            heat_score=c.heat, category=c.category, hook=c.hook, reason=c.reason,
+            language=a["lang"], category_id=str(category_id),
+        )
+        clip_dir = a["work"] / "clips" / f"{cid:05d}"
+        try:
+            md = build_metadata(self.llm, c, clip_text(lines, c.start, c.end), a["meta"], a["lang"])
+            ass = write_ass(a["transcript"], c.start, c.end, clip_dir / "subs.ass", self.s)
+            out = render_clip(self.s, a["video"], c.start, c.end, ass, clip_dir / "short.mp4")
+            (clip_dir / "meta.json").write_text(
+                json.dumps({**md, "candidate": c.to_dict(), "source": a["meta"].get("webpage_url")},
+                           ensure_ascii=False, indent=2), "utf-8")
+            self.db.update_clip(cid, status="rendered", file_path=str(out), title=md["title"],
+                                description=md["description"], tags=json.dumps(md["tags"], ensure_ascii=False))
+            log.info("Клип #%d готов: «%s» -> %s", cid, md["title"], out)
+            return cid
+        except Exception as e:
+            log.exception("Клип #%d не собран", cid)
+            self.db.update_clip(cid, status="failed", error=str(e)[:2000])
+            return None
+
+    # ---------- загрузка ----------
+
+    def _next_slot(self) -> datetime | None:
+        if self.s.publish_interval_hours <= 0:
+            return None
+        base = datetime.now(timezone.utc) + timedelta(minutes=15)
+        last = self.db.last_publish_at()
+        if last:
+            nxt = datetime.fromisoformat(last) + timedelta(hours=self.s.publish_interval_hours)
+            return max(base, nxt)
+        return base
+
+    def upload_pending(self, limit: int | None = None) -> list[str]:
+        from shorts_slop.uploader import QuotaExceeded, get_credentials, upload_video
+
+        pending = self.db.clips(status="rendered")[: limit or self.s.uploads_per_run]
+        if not pending:
+            log.info("Нет клипов для загрузки")
+            return []
+        creds = get_credentials(self.s)
+        uploaded = []
+        for clip in pending:
+            path = Path(clip["file_path"] or "")
+            if not path.exists():
+                self.db.update_clip(clip["id"], status="failed", error="file missing")
+                continue
+            slot = self._next_slot()
+            try:
+                vid = upload_video(
+                    creds, path, clip["title"], clip["description"], json.loads(clip["tags"] or "[]"),
+                    clip["category_id"] or self.s.youtube_category_id, self.s.youtube_privacy, slot,
+                    clip["language"],
+                )
+            except QuotaExceeded as e:
+                log.error("Квота YouTube API исчерпана (%s) — продолжим в следующий запуск", e)
+                break
+            except Exception as e:
+                log.exception("Загрузка клипа #%d не удалась", clip["id"])
+                self.db.update_clip(clip["id"], error=str(e)[:2000])  # остаётся rendered -> повторим позже
+                continue
+            self.db.update_clip(clip["id"], status="uploaded", youtube_id=vid, error=None,
+                                publish_at=slot.isoformat() if slot else datetime.now(timezone.utc).isoformat())
+            when = f", публикация {slot:%Y-%m-%d %H:%M} UTC" if slot else ""
+            log.info("Загружено #%d: https://youtube.com/shorts/%s%s", clip["id"], vid, when)
+            uploaded.append(vid)
+        return uploaded
+
+    # ---------- автоматический режим ----------
+
+    def watch_once(self, sources_file: Path, upload: bool = False) -> None:
+        cfg = yaml.safe_load(sources_file.read_text("utf-8")) or {}
+        defaults = cfg.get("defaults") or {}
+        for src in cfg.get("sources") or []:
+            opts = {**defaults, **src}
+            name = opts.get("name") or opts["url"]
+            try:
+                urls = dl.list_entries(opts["url"], self.s, int(opts.get("lookback", 3)))
+            except Exception as e:
+                log.warning("Источник %s недоступен: %s", name, e)
+                continue
+            log.info("Источник %s: %d последних видео", name, len(urls))
+            for u in urls:
+                row = self.db.video_by_url(u)
+                if row and row["status"] in ("done", "skipped"):
+                    continue
+                try:
+                    self.process(u, max_clips=opts.get("max_clips"), category_id=opts.get("category_id"))
+                except Skip as e:
+                    log.info("Пропуск: %s", e)
+                except Exception:
+                    log.exception("Не удалось обработать %s", u)
+        if upload:
+            self.upload_pending()

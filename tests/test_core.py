@@ -1,0 +1,95 @@
+import wave
+from pathlib import Path
+
+import numpy as np
+
+from shorts_slop.config import Settings
+from shorts_slop.highlights import Candidate, build_lines, parse_ts, select, snap
+from shorts_slop.metadata import _hashtags, fit_tags
+from shorts_slop.render import build_filter
+from shorts_slop.signals import Signals
+from shorts_slop.subtitles import build_ass, group_words, rgb_to_ass
+
+
+def _transcript(n_sentences=30, words_per=6, word_dur=0.4):
+    """Синтетический транскрипт: предложения по 6 слов, каждое ~2.4 c, паузы 0.3 c."""
+    segs, t = [], 0.0
+    for s in range(n_sentences):
+        words = []
+        for k in range(words_per):
+            w = f"слово{s}_{k}" + ("." if k == words_per - 1 else "")
+            words.append({"start": round(t, 2), "end": round(t + word_dur, 2), "word": w, "p": 0.9})
+            t += word_dur
+        t += 0.3
+        segs.append({"start": words[0]["start"], "end": words[-1]["end"],
+                     "text": " ".join(w["word"] for w in words), "words": words})
+    return {"language": "ru", "duration": t, "segments": segs}
+
+
+def test_parse_ts():
+    assert parse_ts("00:01:30") == 90
+    assert parse_ts("1:30") == 90
+    assert parse_ts("[01:00:00]") == 3600
+    assert parse_ts(42) == 42
+    assert parse_ts("abc") is None
+
+
+def test_build_lines_splits_on_sentences():
+    lines = build_lines(_transcript(5))
+    assert len(lines) == 5
+    assert lines[0]["text"].endswith(".")
+
+
+def test_snap_extends_short_and_trims_long():
+    lines = build_lines(_transcript(40))
+    starts = [l["start"] for l in lines]
+    # LLM выбрала одну строку — должны дотянуть до min
+    c = snap(Candidate(start=starts[3], end=starts[3], llm_score=8), lines, starts, 20, 59)
+    assert c and 20 <= c.duration <= 59
+    # LLM выбрала слишком много — должны обрезать по концу предложения
+    c = snap(Candidate(start=starts[0], end=starts[35], llm_score=8), lines, starts, 20, 59)
+    assert c and c.duration <= 59
+
+
+def test_select_removes_overlaps():
+    a = Candidate(0, 30, 9, score=0.9)
+    b = Candidate(5, 35, 8, score=0.8)   # сильно пересекается с a
+    c = Candidate(100, 130, 7, score=0.7)
+    assert select([a, b, c], 5) == [a, c]
+
+
+def test_subtitles():
+    s = Settings.from_env()
+    tr = _transcript(3)
+    ass = build_ass(tr, 0, 8, s)
+    assert "Dialogue:" in ass and "PlayResY: 1920" in ass
+    assert rgb_to_ass("FFE400") == "&H00E4FF&"
+    groups = group_words(tr["segments"][0]["words"])
+    assert all(len(g) <= 3 for g in groups)
+
+
+def test_tags_limits():
+    tags = fit_tags(["a b"] + [f"tag{i}" for i in range(200)])
+    total = sum(len(t) + (2 if " " in t else 0) for t in tags) + len(tags) - 1
+    assert total <= 450
+    assert _hashtags(["игра", "#fun moments"])[-1] == "#shorts"
+
+
+def test_signals(tmp_path: Path):
+    sr = 16000
+    x = np.random.default_rng(0).normal(0, 0.02, sr * 60)
+    x[sr * 30: sr * 32] *= 20  # «крик» на 30-й секунде
+    pcm = (np.clip(x, -1, 1) * 32767).astype(np.int16)
+    wav = tmp_path / "a.wav"
+    with wave.open(str(wav), "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr); w.writeframes(pcm.tobytes())
+    sig = Signals.build(wav, [{"start_time": 25, "end_time": 35, "value": 1.0}], 60)
+    assert "LOUD" in sig.marks(29, 33) and "REPLAYED" in sig.marks(29, 33)
+    assert "LOUD" not in sig.marks(5, 10)
+    assert sig.audio_score(28, 34) > sig.audio_score(5, 11)
+
+
+def test_filter_graph():
+    s = Settings.from_env()
+    fc = build_filter(s, "subs.ass")
+    assert "subtitles=subs.ass" in fc and "[v]" in fc and "[a]" in fc

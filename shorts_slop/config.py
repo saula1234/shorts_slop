@@ -1,0 +1,118 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+
+def _get(name: str, default: str = "") -> str:
+    value = os.getenv(name)
+    return value.strip() if value not in (None, "") else default
+
+
+def _int(name: str, default: int) -> int:
+    return int(_get(name, str(default)))
+
+
+def _float(name: str, default: float) -> float:
+    return float(_get(name, str(default)))
+
+
+def _bool(name: str, default: bool) -> bool:
+    return _get(name, str(default)).lower() in ("1", "true", "yes", "on")
+
+
+@dataclass
+class Settings:
+    data_dir: Path
+    ffmpeg: str
+
+    deepseek_api_key: str
+    deepseek_base_url: str
+    deepseek_model: str
+    llm_workers: int
+
+    whisper_model: str
+    whisper_device: str
+    whisper_compute_type: str
+    whisper_language: str
+    whisper_batch_size: int
+
+    max_height: int
+    min_source_duration: int
+    keep_source: bool
+
+    clips_per_video: int
+    clip_min_sec: float
+    clip_max_sec: float
+    min_llm_score: float
+    chunk_minutes: float
+
+    layout: str
+    fg_zoom: float
+    video_encoder: str
+    subtitle_font: str
+    subtitle_size: int
+    subtitle_margin_v: int
+    subtitle_uppercase: bool
+    subtitle_highlight: str
+
+    output_language: str
+
+    youtube_client_secrets: Path
+    youtube_token: Path
+    youtube_privacy: str
+    youtube_category_id: str
+    publish_interval_hours: float
+    uploads_per_run: int
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "state.db"
+
+    @property
+    def videos_dir(self) -> Path:
+        return self.data_dir / "videos"
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        return cls(
+            data_dir=Path(_get("DATA_DIR", "data")).resolve(),
+            ffmpeg=_get("FFMPEG_PATH"),
+            deepseek_api_key=_get("DEEPSEEK_API_KEY"),
+            deepseek_base_url=_get("DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
+            deepseek_model=_get("DEEPSEEK_MODEL", "deepseek-flash"),
+            llm_workers=_int("LLM_WORKERS", 4),
+            whisper_model=_get("WHISPER_MODEL", "large-v3-turbo"),
+            whisper_device=_get("WHISPER_DEVICE", "auto"),
+            whisper_compute_type=_get("WHISPER_COMPUTE_TYPE", "auto"),
+            whisper_language=_get("WHISPER_LANGUAGE"),
+            whisper_batch_size=_int("WHISPER_BATCH_SIZE", 8),
+            max_height=_int("MAX_HEIGHT", 1080),
+            min_source_duration=_int("MIN_SOURCE_DURATION", 300),
+            keep_source=_bool("KEEP_SOURCE", True),
+            clips_per_video=_int("CLIPS_PER_VIDEO", 5),
+            clip_min_sec=_float("CLIP_MIN_SEC", 20),
+            clip_max_sec=_float("CLIP_MAX_SEC", 59),
+            min_llm_score=_float("MIN_LLM_SCORE", 7),
+            chunk_minutes=_float("CHUNK_MINUTES", 15),
+            layout=_get("LAYOUT", "blur"),
+            fg_zoom=_float("FG_ZOOM", 1.25),
+            video_encoder=_get("VIDEO_ENCODER", "libx264"),
+            subtitle_font=_get("SUBTITLE_FONT", "Arial"),
+            subtitle_size=_int("SUBTITLE_SIZE", 72),
+            subtitle_margin_v=_int("SUBTITLE_MARGIN_V", 440),
+            subtitle_uppercase=_bool("SUBTITLE_UPPERCASE", True),
+            subtitle_highlight=_get("SUBTITLE_HIGHLIGHT", "FFE400"),
+            output_language=_get("OUTPUT_LANGUAGE", "auto"),
+            youtube_client_secrets=Path(_get("YOUTUBE_CLIENT_SECRETS", "client_secret.json")),
+            youtube_token=Path(_get("YOUTUBE_TOKEN", "token.json")),
+            youtube_privacy=_get("YOUTUBE_PRIVACY", "private"),
+            youtube_category_id=_get("YOUTUBE_CATEGORY_ID", "20"),
+            publish_interval_hours=_float("PUBLISH_INTERVAL_HOURS", 0),
+            uploads_per_run=_int("UPLOADS_PER_RUN", 6),
+        )

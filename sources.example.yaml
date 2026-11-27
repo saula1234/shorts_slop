@@ -1,0 +1,22 @@
+# Скопируйте в sources.yaml и впишите свои источники.
+# Для `shorts watch`: берём последние `lookback` видео каждого источника и обрабатываем новые.
+
+defaults:
+  lookback: 3          # сколько последних видео проверять
+  max_clips: 3         # сколько шортсов делать из одного видео
+  category_id: "20"    # 20 Gaming, 24 Entertainment
+
+sources:
+  # YouTube: используйте вкладку /streams или /videos, а не корень канала
+  - name: example-youtube-streams
+    url: "https://www.youtube.com/@SOME_CHANNEL/streams"
+
+  # Twitch: архив трансляций
+  - name: example-twitch-vods
+    url: "https://www.twitch.tv/SOME_CHANNEL/videos?filter=archives&sort=time"
+    max_clips: 5
+
+  # Подкаст
+  - name: example-podcast
+    url: "https://www.youtube.com/@SOME_PODCAST/videos"
+    category_id: "24"

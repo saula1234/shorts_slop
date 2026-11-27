@@ -1,0 +1,125 @@
+from __future__ import annotations
+
+import logging
+import time
+from pathlib import Path
+from typing import Optional
+
+import typer
+from rich.console import Console
+from rich.logging import RichHandler
+from rich.table import Table
+
+from shorts_slop.config import Settings
+from shorts_slop.highlights import fmt_ts
+
+app = typer.Typer(help="Нарезка стримов/подкастов в YouTube Shorts.", no_args_is_help=True)
+console = Console()
+
+
+@app.callback()
+def main(verbose: bool = typer.Option(False, "--verbose", "-v", help="Подробные логи")) -> None:
+    logging.basicConfig(
+        level=logging.DEBUG if verbose else logging.INFO,
+        format="%(message)s",
+        datefmt="%H:%M:%S",
+        handlers=[RichHandler(console=console, show_path=False, rich_tracebacks=True)],
+    )
+    for noisy in ("httpx", "httpcore", "openai", "googleapiclient", "faster_whisper", "urllib3"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+def _pipeline():
+    from shorts_slop.pipeline import Pipeline
+
+    return Pipeline(Settings.from_env())
+
+
+@app.command()
+def auth() -> None:
+    """Авторизация в YouTube (OAuth в браузере), сохраняет token.json."""
+    from shorts_slop.uploader import channel_title, get_credentials
+
+    creds = get_credentials(Settings.from_env(), interactive=True)
+    console.print(f"[green]OK[/green], канал: [bold]{channel_title(creds)}[/bold]")
+
+
+@app.command()
+def find(url: str, max_clips: Optional[int] = typer.Option(None, "--max-clips", "-n"),
+         force: bool = typer.Option(False, "--force")) -> None:
+    """Только найти моменты (без рендера и загрузки) — для отладки качества."""
+    from shorts_slop.pipeline import Skip
+
+    try:
+        a = _pipeline().analyze(url, max_clips=max_clips, force=force)
+    except Skip as e:
+        console.print(f"[yellow]{e}[/yellow]")
+        raise typer.Exit(0)
+    t = Table(title=f"Моменты: {a['meta'].get('title', '')}")
+    for col in ("#", "start", "dur", "score", "llm", "audio", "heat", "type", "hook"):
+        t.add_column(col)
+    for i, c in enumerate(a["candidates"], 1):
+        t.add_row(str(i), fmt_ts(c.start), f"{c.duration:.0f}s", f"{c.score:.2f}", f"{c.llm_score:.0f}",
+                  f"{c.audio:.2f}", "-" if c.heat is None else f"{c.heat:.2f}", c.category, c.hook[:80])
+    console.print(t)
+
+
+@app.command()
+def process(url: str,
+            max_clips: Optional[int] = typer.Option(None, "--max-clips", "-n"),
+            upload: bool = typer.Option(False, "--upload", help="Сразу загрузить на YouTube"),
+            category_id: Optional[str] = typer.Option(None, "--category"),
+            force: bool = typer.Option(False, "--force", help="Переобработать уже обработанное видео")) -> None:
+    """Полный цикл для одного видео: найти моменты, отрендерить шортсы, (загрузить)."""
+    from shorts_slop.pipeline import Skip
+
+    try:
+        ids = _pipeline().process(url, max_clips=max_clips, upload=upload, category_id=category_id, force=force)
+    except Skip as e:
+        console.print(f"[yellow]{e}[/yellow]")
+        raise typer.Exit(0)
+    console.print(f"[green]Готово, клипов: {len(ids)}[/green]  (`shorts list` — посмотреть)")
+
+
+@app.command()
+def upload(limit: Optional[int] = typer.Option(None, "--limit", "-n")) -> None:
+    """Загрузить на YouTube отрендеренные, но ещё не загруженные клипы."""
+    vids = _pipeline().upload_pending(limit)
+    console.print(f"Загружено: {len(vids)}")
+
+
+@app.command("list")
+def list_clips(status: Optional[str] = typer.Option(None, "--status", "-s",
+                                                     help="candidate|rendered|uploaded|failed")) -> None:
+    """Список клипов в базе."""
+    p = _pipeline()
+    t = Table()
+    for col in ("id", "video", "start", "dur", "score", "status", "title", "youtube"):
+        t.add_column(col)
+    for r in p.db.clips(status=status):
+        t.add_row(str(r["id"]), r["video_id"][:24], fmt_ts(r["start"]), f"{r['end'] - r['start']:.0f}s",
+                  f"{r['score'] or 0:.2f}", r["status"], (r["title"] or r["hook"] or "")[:60],
+                  r["youtube_id"] or (r["error"] or "")[:40])
+    console.print(t)
+
+
+@app.command()
+def watch(sources: Path = typer.Option(Path("sources.yaml"), "--sources"),
+          once: bool = typer.Option(False, "--once", help="Один проход (для cron/Планировщика задач)"),
+          interval: int = typer.Option(60, "--interval", help="Минут между проходами"),
+          upload: bool = typer.Option(False, "--upload")) -> None:
+    """Следить за каналами из sources.yaml и обрабатывать новые видео."""
+    if not sources.exists():
+        console.print(f"[red]Нет {sources}[/red] — скопируйте sources.example.yaml")
+        raise typer.Exit(1)
+    p = _pipeline()
+    while True:
+        p.watch_once(sources, upload=upload)
+        if once:
+            break
+        logging.getLogger(__name__).info("Следующий проход через %d мин", interval)
+        time.sleep(interval * 60)
+
+
+if __name__ == "__main__":
+    app()

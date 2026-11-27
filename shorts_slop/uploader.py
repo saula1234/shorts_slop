@@ -1,0 +1,121 @@
+"""Загрузка на YouTube через Data API v3 (OAuth, resumable upload, отложенная публикация)."""
+from __future__ import annotations
+
+import json
+import logging
+import random
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from shorts_slop.config import Settings
+
+log = logging.getLogger(__name__)
+
+SCOPES = [
+    "https://www.googleapis.com/auth/youtube.upload",
+    "https://www.googleapis.com/auth/youtube.readonly",
+]
+RETRIABLE_STATUS = {500, 502, 503, 504}
+QUOTA_REASONS = {"quotaExceeded", "uploadLimitExceeded", "dailyLimitExceeded", "rateLimitExceeded"}
+
+
+class QuotaExceeded(RuntimeError):
+    pass
+
+
+def get_credentials(settings: Settings, interactive: bool = False):
+    from google.auth.transport.requests import Request
+    from google.oauth2.credentials import Credentials
+    from google_auth_oauthlib.flow import InstalledAppFlow
+
+    token_path = settings.youtube_token
+    creds = None
+    if token_path.exists():
+        creds = Credentials.from_authorized_user_file(str(token_path), SCOPES)
+    if creds and creds.valid:
+        return creds
+    if creds and creds.expired and creds.refresh_token:
+        try:
+            creds.refresh(Request())
+            token_path.write_text(creds.to_json(), "utf-8")
+            return creds
+        except Exception as e:
+            log.warning("Не удалось обновить токен: %s", e)
+    if not interactive:
+        raise RuntimeError("Нет валидного токена YouTube — выполните `shorts auth`")
+    secrets = settings.youtube_client_secrets
+    if not secrets.exists():
+        raise RuntimeError(f"Нет {secrets}: скачайте OAuth client (Desktop app) из Google Cloud Console")
+    flow = InstalledAppFlow.from_client_secrets_file(str(secrets), SCOPES)
+    creds = flow.run_local_server(port=0, access_type="offline", prompt="consent")
+    token_path.write_text(creds.to_json(), "utf-8")
+    return creds
+
+
+def _youtube(creds):
+    from googleapiclient.discovery import build
+
+    return build("youtube", "v3", credentials=creds, cache_discovery=False)
+
+
+def channel_title(creds) -> str:
+    resp = _youtube(creds).channels().list(part="snippet", mine=True).execute()
+    items = resp.get("items") or []
+    return items[0]["snippet"]["title"] if items else "(канал не найден)"
+
+
+def _reason(err) -> str:
+    try:
+        return json.loads(err.content)["error"]["errors"][0]["reason"]
+    except Exception:
+        return ""
+
+
+def upload_video(creds, file_path: Path, title: str, description: str, tags: list[str],
+                 category_id: str, privacy: str = "private", publish_at: datetime | None = None,
+                 language: str | None = None) -> str:
+    import httplib2
+    from googleapiclient.errors import HttpError
+    from googleapiclient.http import MediaFileUpload
+
+    status: dict[str, Any] = {"privacyStatus": privacy, "selfDeclaredMadeForKids": False}
+    if publish_at:
+        status["privacyStatus"] = "private"  # обязательное условие для publishAt
+        status["publishAt"] = publish_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    snippet: dict[str, Any] = {"title": title, "description": description, "tags": tags,
+                               "categoryId": str(category_id)}
+    if language:
+        snippet["defaultLanguage"] = language
+        snippet["defaultAudioLanguage"] = language
+
+    media = MediaFileUpload(str(file_path), mimetype="video/mp4", chunksize=8 * 1024 * 1024, resumable=True)
+    request = _youtube(creds).videos().insert(
+        part="snippet,status", body={"snippet": snippet, "status": status}, media_body=media
+    )
+
+    response, attempt = None, 0
+    while response is None:
+        try:
+            _, response = request.next_chunk()
+        except HttpError as e:
+            reason = _reason(e)
+            if reason in QUOTA_REASONS:
+                raise QuotaExceeded(reason) from e
+            if e.resp.status not in RETRIABLE_STATUS or attempt >= 5:
+                raise
+            attempt += 1
+        except (OSError, httplib2.HttpLib2Error):
+            if attempt >= 5:
+                raise
+            attempt += 1
+        else:
+            continue
+        delay = min(60, 2 ** attempt + random.random())
+        log.warning("Ошибка загрузки, повтор через %.0f c (попытка %d)", delay, attempt)
+        time.sleep(delay)
+
+    if "id" not in response:
+        raise RuntimeError(f"Неожиданный ответ YouTube: {response}")
+    return response["id"]
