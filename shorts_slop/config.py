@@ -35,6 +35,9 @@ class Settings:
     deepseek_base_url: str
     deepseek_model: str
     llm_workers: int
+    llm_price_in: float
+    llm_price_in_cached: float
+    llm_price_out: float
 
     whisper_model: str
     whisper_device: str
@@ -54,6 +57,8 @@ class Settings:
 
     layout: str
     fg_zoom: float
+    facecam_ratio: float
+    facecam_zoom: float
     video_encoder: str
     subtitle_font: str
     subtitle_size: int
@@ -87,6 +92,10 @@ class Settings:
             deepseek_base_url=_get("DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
             deepseek_model=_get("DEEPSEEK_MODEL", "deepseek-flash"),
             llm_workers=_int("LLM_WORKERS", 4),
+            # USD за 1M токенов, дневной (peak) тариф deepseek-flash на 2026-11
+            llm_price_in=_float("LLM_PRICE_IN", 0.30),
+            llm_price_in_cached=_float("LLM_PRICE_IN_CACHED", 0.006),
+            llm_price_out=_float("LLM_PRICE_OUT", 1.20),
             whisper_model=_get("WHISPER_MODEL", "large-v3-turbo"),
             whisper_device=_get("WHISPER_DEVICE", "auto"),
             whisper_compute_type=_get("WHISPER_COMPUTE_TYPE", "auto"),
@@ -100,8 +109,10 @@ class Settings:
             clip_max_sec=_float("CLIP_MAX_SEC", 59),
             min_llm_score=_float("MIN_LLM_SCORE", 7),
             chunk_minutes=_float("CHUNK_MINUTES", 15),
-            layout=_get("LAYOUT", "blur"),
+            layout=_get("LAYOUT", "auto"),
             fg_zoom=_float("FG_ZOOM", 1.25),
+            facecam_ratio=_float("FACECAM_RATIO", 0.4),
+            facecam_zoom=_float("FACECAM_ZOOM", 3.2),
             video_encoder=_get("VIDEO_ENCODER", "libx264"),
             subtitle_font=_get("SUBTITLE_FONT", "Arial"),
             subtitle_size=_int("SUBTITLE_SIZE", 72),

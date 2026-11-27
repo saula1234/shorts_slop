@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 from typing import Any
 
 from openai import OpenAI
@@ -24,6 +25,39 @@ class LLM:
             max_retries=3,
         )
         self.model = settings.deepseek_model
+        self.prices = (settings.llm_price_in, settings.llm_price_in_cached, settings.llm_price_out)
+        self._lock = threading.Lock()
+        self.usage = {"calls": 0, "in_miss": 0, "in_hit": 0, "out": 0, "reasoning": 0}
+
+    def _track(self, resp: Any) -> None:
+        u = resp.usage
+        if u is None:
+            return
+        d = u.model_dump() if hasattr(u, "model_dump") else dict(u)
+        hit = d.get("prompt_cache_hit_tokens") or (d.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
+        miss = d.get("prompt_cache_miss_tokens") or max(0, (d.get("prompt_tokens") or 0) - hit)
+        reasoning = (d.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0
+        with self._lock:
+            self.usage["calls"] += 1
+            self.usage["in_miss"] += miss
+            self.usage["in_hit"] += hit
+            self.usage["out"] += d.get("completion_tokens") or 0
+            self.usage["reasoning"] += reasoning
+
+    def snapshot(self) -> dict[str, int]:
+        with self._lock:
+            return dict(self.usage)
+
+    def cost(self, usage: dict[str, int]) -> float:
+        p_in, p_hit, p_out = self.prices
+        return (usage["in_miss"] * p_in + usage["in_hit"] * p_hit + usage["out"] * p_out) / 1e6
+
+    def report(self, since: dict[str, int] | None = None) -> str:
+        now = self.snapshot()
+        u = {k: now[k] - (since or {}).get(k, 0) for k in now}
+        return (f"DeepSeek: {u['calls']} запросов, вход {u['in_miss'] + u['in_hit']} ток. "
+                f"(из кеша {u['in_hit']}), выход {u['out']} ток. (рассуждения {u['reasoning']}) "
+                f"≈ ${self.cost(u):.4f} по дневному тарифу (ночью/в выходные вдвое дешевле)")
 
     def json(self, system: str, user: str, temperature: float = 0.6, max_tokens: int = 8000,
              thinking: bool = True) -> dict[str, Any]:
@@ -44,6 +78,7 @@ class LLM:
                 max_tokens=max_tokens,
                 extra_body=extra,
             )
+            self._track(resp)
             if resp.choices[0].finish_reason == "length":
                 log.warning("Ответ LLM обрезан по max_tokens=%d", max_tokens)
             content = (resp.choices[0].message.content or "").strip()

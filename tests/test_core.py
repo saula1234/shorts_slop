@@ -5,6 +5,7 @@ import numpy as np
 
 from shorts_slop.config import Settings
 from shorts_slop.highlights import Candidate, build_lines, parse_ts, select, snap
+from shorts_slop.layout import Layout, _best_static_face, center_crop, facecam_crop
 from shorts_slop.metadata import _hashtags, fit_tags
 from shorts_slop.render import build_filter
 from shorts_slop.signals import Signals
@@ -93,3 +94,28 @@ def test_filter_graph():
     s = Settings.from_env()
     fc = build_filter(s, "subs.ass")
     assert "subtitles=subs.ass" in fc and "[v]" in fc and "[a]" in fc
+
+
+def test_static_face_wins_over_moving():
+    # вебка в (150, 550) на всех кадрах + «персонаж игры», который бегает по экрану
+    frames = [[(150.0, 550.0, 80.0, 100.0, 0.9), (400.0 + 100 * i, 300.0, 90.0, 110.0, 0.9)] for i in range(10)]
+    face, presence = _best_static_face(frames, 1920, 1080)
+    assert presence == 1.0 and abs(face[0] + face[2] / 2 - 150) < 2
+
+
+def test_no_static_face():
+    frames = [[(100.0 + 150 * i, 500.0, 80.0, 100.0, 0.9)] for i in range(10)]
+    face, _ = _best_static_face(frames, 1920, 1080)
+    assert face is None
+
+
+def test_crops_inside_frame_and_even():
+    s = Settings.from_env()
+    for face in [(0, 0, 60, 80), (1850, 1000, 70, 80), (900, 500, 80, 100)]:
+        lay = Layout(mode="stack", src_w=1920, src_h=1080, face=face)
+        for (cw, ch, x, y) in (facecam_crop(lay, 1080, 768, s.facecam_zoom), center_crop(1920, 1080, 1080, 1152)):
+            assert cw % 2 == ch % 2 == x % 2 == y % 2 == 0
+            assert 0 <= x and x + cw <= 1920 and 0 <= y and y + ch <= 1080
+    s.layout = "auto"
+    fc = build_filter(s, "subs.ass", Layout(mode="stack", src_w=1920, src_h=1080, face=(150, 520, 80, 105)))
+    assert "vstack" in fc and "subtitles=subs.ass" in fc

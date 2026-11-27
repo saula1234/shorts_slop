@@ -49,8 +49,11 @@ class Signals:
     def __init__(self, loud_z: np.ndarray, heat: np.ndarray | None):
         self.loud_z = loud_z
         self.heat = heat
-        # «громко» = топ-5% секунд видео, но не ниже z=2
-        self.loud_threshold = max(2.0, float(np.percentile(loud_z, 95))) if len(loud_z) else 2.0
+        self._sorted_z = np.sort(loud_z) if len(loud_z) else loud_z
+        # «громко» = топ-3% секунд ЭТОГО видео. Абсолютный порог (раньше z>=2) не работал:
+        # звук стримов сильно компрессирован, на реальном стриме max z был 1.64 → ноль меток.
+        # Пол 0.5 — чтобы на совсем ровном звуке не размечать шум.
+        self.loud_threshold = max(0.5, float(np.percentile(loud_z, 97))) if len(loud_z) else 0.5
 
     @classmethod
     def build(cls, wav_path: Path, heatmap: list[dict[str, Any]] | None, duration: float | None) -> "Signals":
@@ -73,12 +76,13 @@ class Signals:
         return arr[s:e]
 
     def audio_score(self, start: float, end: float) -> float:
-        """0..1: насколько эмоционален звук в окне относительно всего видео."""
+        """0..1: перцентиль «пиковой» громкости окна среди всех секунд видео
+        (0.9 = громче 90% стрима). Относительная шкала — не зависит от компрессии звука."""
         z = self._slice(self.loud_z, start, end)
         if not len(z):
             return 0.0
         p90 = float(np.percentile(z, 90))
-        return 1.0 / (1.0 + math.exp(-(p90 - 1.5)))
+        return float(np.searchsorted(self._sorted_z, p90, side="right")) / len(self._sorted_z)
 
     def heat_score(self, start: float, end: float) -> float | None:
         """0..1: средняя «пересматриваемость» окна (None, если heatmap нет)."""

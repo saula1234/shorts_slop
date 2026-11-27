@@ -50,11 +50,13 @@ def find(url: str, max_clips: Optional[int] = typer.Option(None, "--max-clips", 
     """Только найти моменты (без рендера и загрузки) — для отладки качества."""
     from shorts_slop.pipeline import Skip
 
+    p = _pipeline()
     try:
-        a = _pipeline().analyze(url, max_clips=max_clips, force=force)
+        a = p.analyze(url, max_clips=max_clips, force=force)
     except Skip as e:
         console.print(f"[yellow]{e}[/yellow]")
         raise typer.Exit(0)
+    p.log_cost()
     t = Table(title=f"Моменты: {a['meta'].get('title', '')}")
     for col in ("#", "start", "dur", "score", "llm", "audio", "heat", "type", "hook"):
         t.add_column(col)
@@ -79,6 +81,13 @@ def process(url: str,
         console.print(f"[yellow]{e}[/yellow]")
         raise typer.Exit(0)
     console.print(f"[green]Готово, клипов: {len(ids)}[/green]  (`shorts list` — посмотреть)")
+
+
+@app.command()
+def rerender(clip_ids: Optional[list[int]] = typer.Argument(None, help="ID клипов; пусто = все незагруженные")) -> None:
+    """Пересобрать видео готовых клипов (новая раскладка/субтитры) без нового анализа и без LLM."""
+    ids = _pipeline().rerender(clip_ids or None)
+    console.print(f"[green]Пересобрано: {len(ids)}[/green]")
 
 
 @app.command()

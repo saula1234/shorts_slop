@@ -5,20 +5,53 @@ import logging
 from pathlib import Path
 
 from shorts_slop.config import Settings
+from shorts_slop.layout import Layout, center_crop, facecam_crop
 from shorts_slop.media import run_ffmpeg
 
 log = logging.getLogger(__name__)
 
 W, H = 1080, 1920
 
+# maxrate: шумные сцены (туман, дождь, конфетти) иначе раздувают клип до 50+ МБ
+RATE_CAP = ["-maxrate", "6M", "-bufsize", "12M"]
 ENCODERS = {
-    "libx264": ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-profile:v", "high"],
-    "h264_nvenc": ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "21", "-b:v", "0", "-profile:v", "high"],
+    "libx264": ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-profile:v", "high", *RATE_CAP],
+    "h264_nvenc": ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "21", "-profile:v", "high", *RATE_CAP],
 }
 
 
-def build_filter(settings: Settings, ass_name: str | None) -> str:
-    if settings.layout == "crop":
+def cam_height(settings: Settings) -> int:
+    return _even(H * settings.facecam_ratio)
+
+
+def _even(v: float) -> int:
+    return max(2, int(round(v / 2)) * 2)
+
+
+def subtitle_margin(settings: Settings, layout: Layout | None) -> int:
+    """Для stack субтитры ставим на стык вебки и геймплея — там они не закрывают ни лицо, ни игру."""
+    if layout and layout.mode == "stack":
+        return H - cam_height(settings) - settings.subtitle_size // 2 - 10
+    return settings.subtitle_margin_v
+
+
+def build_filter(settings: Settings, ass_name: str | None, layout: Layout | None = None) -> str:
+    mode = layout.mode if layout else settings.layout
+    if mode == "stack" and layout and layout.face:
+        ch = cam_height(settings)
+        cw_, chh, cx, cy = facecam_crop(layout, W, ch, settings.facecam_zoom)
+        gw, gh, gx, gy = center_crop(layout.src_w, layout.src_h, W, H - ch)
+        video = (
+            "[0:v]split=2[c][g];"
+            f"[c]crop={cw_}:{chh}:{cx}:{cy},scale={W}:{ch},setsar=1[cam];"
+            f"[g]crop={gw}:{gh}:{gx}:{gy},scale={W}:{H - ch},setsar=1[game];"
+            "[cam][game]vstack=inputs=2"
+        )
+    elif mode == "facecrop" and layout and layout.face:
+        x, _, fw, _ = layout.face
+        cw_, chh, cx, cy = center_crop(layout.src_w, layout.src_h, W, H, cx=x + fw / 2)
+        video = f"[0:v]crop={cw_}:{chh}:{cx}:{cy},scale={W}:{H}"
+    elif mode == "crop":
         video = f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}"
     else:
         # blur: размытая растянутая копия на фоне + чуть увеличенное видео по центру
@@ -39,7 +72,8 @@ def build_filter(settings: Settings, ass_name: str | None) -> str:
     return f"{video};{audio}"
 
 
-def render_clip(settings: Settings, src: Path, start: float, end: float, ass: Path | None, out: Path) -> Path:
+def render_clip(settings: Settings, src: Path, start: float, end: float, ass: Path | None, out: Path,
+                layout: Layout | None = None) -> Path:
     out.parent.mkdir(parents=True, exist_ok=True)
     enc = ENCODERS.get(settings.video_encoder)
     if enc is None:
@@ -47,7 +81,7 @@ def render_clip(settings: Settings, src: Path, start: float, end: float, ass: Pa
     tmp = out.with_name(out.stem + ".tmp.mp4")
     args = [
         "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", str(src.resolve()),
-        "-filter_complex", build_filter(settings, ass.name if ass else None),
+        "-filter_complex", build_filter(settings, ass.name if ass else None, layout),
         "-map", "[v]", "-map", "[a]",
         *enc,
         "-c:a", "aac", "-b:a", "192k",

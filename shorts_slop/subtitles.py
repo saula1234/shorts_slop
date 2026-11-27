@@ -58,8 +58,9 @@ def _display(word: str, upper: bool) -> str:
     return _esc(word.upper() if upper else word)
 
 
-def build_ass(transcript: dict, start: float, end: float, settings: Settings) -> str:
+def build_ass(transcript: dict, start: float, end: float, settings: Settings, margin_v: int | None = None) -> str:
     hl = rgb_to_ass(settings.subtitle_highlight)
+    margin_v = settings.subtitle_margin_v if margin_v is None else margin_v
     header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {W}
@@ -69,7 +70,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,{settings.subtitle_font},{settings.subtitle_size},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,3,2,70,70,{settings.subtitle_margin_v},1
+Style: Default,{settings.subtitle_font},{settings.subtitle_size},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,3,2,70,70,{margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -96,8 +97,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     return header + "\n".join(events) + "\n"
 
 
-def write_ass(transcript: dict, start: float, end: float, path: Path, settings: Settings) -> Path:
+def write_ass(transcript: dict, start: float, end: float, path: Path, settings: Settings,
+              margin_v: int | None = None) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     # utf-8-sig: libass корректно читает BOM, а кириллица точно не поломается
-    path.write_text(build_ass(transcript, start, end, settings), encoding="utf-8-sig")
+    path.write_text(build_ass(transcript, start, end, settings, margin_v), encoding="utf-8-sig")
     return path

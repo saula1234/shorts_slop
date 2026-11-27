@@ -16,7 +16,8 @@ from shorts_slop.highlights import Candidate, build_lines, clip_text, find_highl
 from shorts_slop.llm import LLM
 from shorts_slop.media import extract_audio
 from shorts_slop.metadata import build_metadata
-from shorts_slop.render import render_clip
+from shorts_slop.layout import choose_layout
+from shorts_slop.render import render_clip, subtitle_margin
 from shorts_slop.signals import Signals
 from shorts_slop.subtitles import write_ass
 from shorts_slop.transcribe import transcribe
@@ -108,6 +109,7 @@ class Pipeline:
             if cid:
                 clip_ids.append(cid)
         self.db.set_video_status(key, "done")
+        self.log_cost()
 
         if not self.s.keep_source:
             for p in (a["video"], a["wav"]):
@@ -115,6 +117,47 @@ class Pipeline:
         if upload:
             self.upload_pending()
         return clip_ids
+
+    def log_cost(self) -> None:
+        if self._llm is not None:
+            log.info(self._llm.report())
+
+    def rerender(self, clip_ids: list[int] | None = None) -> list[int]:
+        """Пересобрать видео уже найденных клипов (раскладка/субтитры/кодек), не трогая моменты
+        и метаданные и без вызовов LLM. Без clip_ids — все не загруженные клипы."""
+        rows = ([self.db.conn.execute("SELECT * FROM clips WHERE id=?", (i,)).fetchone() for i in clip_ids]
+                if clip_ids else [r for r in self.db.clips() if r["status"] in ("rendered", "failed")])
+        done = []
+        cache: dict[str, tuple[Path, dict]] = {}
+        for r in rows:
+            if r is None or r["status"] == "uploaded":
+                continue
+            work = self.s.videos_dir / r["video_id"]
+            if r["video_id"] not in cache:
+                src = dl._find_source(work)
+                if not src:
+                    log.warning("Клип #%d: исходник удалён (KEEP_SOURCE=false?) — пропуск", r["id"])
+                    continue
+                cache[r["video_id"]] = (src, json.loads((work / "transcript.json").read_text("utf-8")))
+            src, transcript = cache[r["video_id"]]
+            clip_dir = work / "clips" / f"{r['id']:05d}"
+            try:
+                layout = choose_layout(self.s, src, r["start"], r["end"])
+                ass = write_ass(transcript, r["start"], r["end"], clip_dir / "subs.ass", self.s,
+                                margin_v=subtitle_margin(self.s, layout))
+                out = render_clip(self.s, src, r["start"], r["end"], ass, clip_dir / "short.mp4", layout)
+                meta_path = clip_dir / "meta.json"
+                if meta_path.exists():
+                    m = json.loads(meta_path.read_text("utf-8"))
+                    m["layout"] = layout.to_dict()
+                    meta_path.write_text(json.dumps(m, ensure_ascii=False, indent=2), "utf-8")
+                self.db.update_clip(r["id"], status="rendered" if r["title"] else r["status"],
+                                    file_path=str(out), error=None)
+                done.append(r["id"])
+            except Exception as e:
+                log.exception("Клип #%d не пересобран", r["id"])
+                self.db.update_clip(r["id"], error=str(e)[:2000])
+        return done
 
     def _make_clip(self, key: str, c: Candidate, a: dict, lines: list[dict], category_id: str) -> int | None:
         cid = self.db.add_clip(
@@ -125,11 +168,13 @@ class Pipeline:
         clip_dir = a["work"] / "clips" / f"{cid:05d}"
         try:
             md = build_metadata(self.llm, c, clip_text(lines, c.start, c.end), a["meta"], a["lang"])
-            ass = write_ass(a["transcript"], c.start, c.end, clip_dir / "subs.ass", self.s)
-            out = render_clip(self.s, a["video"], c.start, c.end, ass, clip_dir / "short.mp4")
+            layout = choose_layout(self.s, a["video"], c.start, c.end)
+            ass = write_ass(a["transcript"], c.start, c.end, clip_dir / "subs.ass", self.s,
+                            margin_v=subtitle_margin(self.s, layout))
+            out = render_clip(self.s, a["video"], c.start, c.end, ass, clip_dir / "short.mp4", layout)
             (clip_dir / "meta.json").write_text(
-                json.dumps({**md, "candidate": c.to_dict(), "source": a["meta"].get("webpage_url")},
-                           ensure_ascii=False, indent=2), "utf-8")
+                json.dumps({**md, "candidate": c.to_dict(), "layout": layout.to_dict(),
+                            "source": a["meta"].get("webpage_url")}, ensure_ascii=False, indent=2), "utf-8")
             self.db.update_clip(cid, status="rendered", file_path=str(out), title=md["title"],
                                 description=md["description"], tags=json.dumps(md["tags"], ensure_ascii=False))
             log.info("Клип #%d готов: «%s» -> %s", cid, md["title"], out)

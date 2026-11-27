@@ -12,6 +12,7 @@ dependencies = [
     "typer>=0.12",
     "rich>=13",
     "numpy>=1.26",
+    "opencv-python-headless>=4.10",
     "pyyaml>=6",
     "python-dotenv>=1.0",
 ]
