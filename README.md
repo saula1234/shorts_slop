@@ -45,7 +45,12 @@ shorts list                                                # что есть в 
 shorts auth                                                # один раз: OAuth в YouTube
 shorts upload                                              # загрузить отрендеренные
 shorts watch --once --upload                               # пройти по sources.yaml, обработать новое, загрузить
+shorts auto [--dry-run]                                    # полный автомат: популярные свежие видео → клипы → загрузка
+shorts stats [--sort views|date|likes]                     # просмотры/лайки/статус роликов + сводка по стримерам
 ```
+
+Ежедневный автозапуск: `powershell -ExecutionPolicy Bypass -File scripts\install_task.ps1` (Планировщик задач,
+старт после 10 мин простоя, пониженный приоритет, yt-dlp обновляется перед каждым прогоном, лог в `data\logs\`).
 
 Готовые клипы лежат в `data/videos/<id>/clips/<NNNNN>/short.mp4`, рядом `meta.json` с названием и тегами. Начинайте с `find` и `process` без загрузки: посмотрите глазами, что выбирает модель, и подкрутите `MIN_LLM_SCORE`, промпт в [highlights.py](shorts_slop/highlights.py) и `LAYOUT`.
 

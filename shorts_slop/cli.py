@@ -115,6 +115,48 @@ def list_clips(status: Optional[str] = typer.Option(None, "--status", "-s",
 
 
 @app.command()
+def stats(sort: str = typer.Option("views", "--sort", "-s", help="views | date | likes")) -> None:
+    """Просмотры, лайки и статус загруженных шортсов + сводка по стримерам."""
+    from shorts_slop.stats import by_streamer, fetch, save_snapshot
+
+    p = _pipeline()
+    items = fetch(p.s, p.db)
+    if not items:
+        console.print("Загруженных роликов пока нет")
+        return
+    key = {"views": lambda s: s.views, "likes": lambda s: s.likes,
+           "date": lambda s: s.published.timestamp() if s.published else 0}.get(sort, lambda s: s.views)
+    items.sort(key=key, reverse=True)
+
+    t = Table(title="Шортсы на канале")
+    for col in ("#", "стример", "статус", "просм.", "лайки", "комм.", "сек", "название"):
+        t.add_column(col, justify="right" if col in ("просм.", "лайки", "комм.", "сек") else "left")
+    for s in items:
+        state = s.state + (" [red]18+[/red]" if s.age_restricted else "")
+        if s.state == "public":
+            state = "[green]public[/green]" + (" [red]18+[/red]" if s.age_restricted else "")
+        t.add_row(str(s.clip_id), s.streamer[:16], state, f"{s.views:,}", f"{s.likes:,}", str(s.comments),
+                  f"{s.duration:.0f}", s.title[:48])
+    console.print(t)
+
+    live = [s for s in items if s.is_live]
+    summary = by_streamer(items)
+    if summary:
+        t2 = Table(title="По стримерам (только вышедшие ролики)")
+        for col in ("стример", "роликов", "медиана просм.", "лучший", "всего просм.", "лайки"):
+            t2.add_column(col, justify="left" if col == "стример" else "right")
+        for r in summary:
+            t2.add_row(r["streamer"], str(r["clips"]), f"{r['median']:,}", f"{r['best']:,}",
+                       f"{r['total']:,}", f"{r['likes']:,}")
+        console.print(t2)
+    scheduled = sum(1 for s in items if s.state.startswith("scheduled"))
+    restricted = sum(1 for s in items if s.age_restricted)
+    console.print(f"Вышло: {len(live)}, ждут публикации: {scheduled}, с ограничением 18+: {restricted}, "
+                  f"всего просмотров: {sum(s.views for s in live):,}")
+    console.print(f"[dim]Снимок сохранён в {save_snapshot(p.s, items)}[/dim]")
+
+
+@app.command()
 def auto(sources: Path = typer.Option(Path("sources.yaml"), "--sources"),
          videos: Optional[int] = typer.Option(None, "--videos", "-n", help="Сколько видео обработать за прогон"),
          no_upload: bool = typer.Option(False, "--no-upload", help="Только нарезать, не загружать"),
