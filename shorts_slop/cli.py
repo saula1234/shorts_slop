@@ -40,8 +40,22 @@ def auth() -> None:
     """Авторизация в YouTube (OAuth в браузере), сохраняет token.json."""
     from shorts_slop.uploader import channel_title, get_credentials
 
-    creds = get_credentials(Settings.from_env(), interactive=True)
+    s = Settings.from_env()
+    creds = get_credentials(s, interactive=True)
     console.print(f"[green]OK[/green], канал: [bold]{channel_title(creds)}[/bold]")
+    _print_token_left(s)
+
+
+def _print_token_left(s: Settings) -> None:
+    from datetime import datetime, timedelta
+
+    from shorts_slop.uploader import token_hours_left
+
+    left = token_hours_left(s)
+    if left is not None:
+        until = (datetime.now() + timedelta(hours=left)).strftime("%d.%m %H:%M")
+        color = "red" if left < 30 else "dim"
+        console.print(f"[{color}]Токен YouTube действует до ~{until} (режим Testing: 7 дней с входа)[/{color}]")
 
 
 @app.command()
@@ -154,6 +168,7 @@ def stats(sort: str = typer.Option("views", "--sort", "-s", help="views | date |
     console.print(f"Вышло: {len(live)}, ждут публикации: {scheduled}, с ограничением 18+: {restricted}, "
                   f"всего просмотров: {sum(s.views for s in live):,}")
     console.print(f"[dim]Снимок сохранён в {save_snapshot(p.s, items)}[/dim]")
+    _print_token_left(p.s)
 
 
 @app.command()

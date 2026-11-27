@@ -57,7 +57,33 @@ def get_credentials(settings: Settings, interactive: bool = False):
     flow = InstalledAppFlow.from_client_secrets_file(str(secrets), SCOPES)
     creds = flow.run_local_server(port=0, access_type="offline", prompt="consent")
     token_path.write_text(creds.to_json(), "utf-8")
+    mark_authorized(settings)
     return creds
+
+
+# ---------- срок жизни токена ----------
+# Пока OAuth-приложение в режиме Testing, Google отзывает refresh token через 7 дней после входа.
+# token.json перезаписывается при каждом обновлении access token, поэтому время входа храним отдельно.
+TESTING_TOKEN_DAYS = 7
+
+
+def _auth_file(settings: Settings) -> Path:
+    return settings.data_dir / "youtube_auth.json"
+
+
+def mark_authorized(settings: Settings, when: datetime | None = None) -> None:
+    when = when or datetime.now(timezone.utc)
+    _auth_file(settings).parent.mkdir(parents=True, exist_ok=True)
+    _auth_file(settings).write_text(json.dumps({"authorized_at": when.isoformat()}), "utf-8")
+
+
+def token_hours_left(settings: Settings) -> float | None:
+    """Сколько часов осталось до отзыва токена (режим Testing). None — время входа неизвестно."""
+    path = _auth_file(settings)
+    if not path.exists():
+        return None
+    at = datetime.fromisoformat(json.loads(path.read_text("utf-8"))["authorized_at"])
+    return TESTING_TOKEN_DAYS * 24 - (datetime.now(timezone.utc) - at).total_seconds() / 3600
 
 
 def _youtube(creds):

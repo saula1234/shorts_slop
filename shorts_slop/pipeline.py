@@ -282,6 +282,15 @@ class Pipeline:
     def auto(self, sources_file: Path, videos: int | None = None, upload: bool = True) -> dict[str, int]:
         """Выбрать популярные свежие видео из источников → нарезать → загрузить (с расписанием)."""
         from shorts_slop.discovery import discover, mark_used
+        from shorts_slop.notify import toast
+        from shorts_slop.uploader import token_hours_left
+
+        left = token_hours_left(self.s)
+        if left is not None and left < 30:
+            # прогон раз в сутки: если до отзыва < 30 ч, завтрашний прогон уже не загрузит
+            toast("Chat Was Right: обнови токен YouTube",
+                  f"Токен истекает через ~{max(left, 0):.0f} ч. Запусти: .venv\\Scripts\\shorts.exe auth "
+                  "и выбери канал Chat Was Right")
 
         target = videos or self.s.auto_videos_per_run
         log.info("Ищу видео в источниках из %s...", sources_file)
@@ -304,7 +313,15 @@ class Pipeline:
             mark_used(self.s, p.source)
             done += 1
             clips += len(ids)
-        uploaded = self.upload_pending() if upload else []
+        uploaded = []
+        if upload:
+            try:
+                uploaded = self.upload_pending()
+            except Exception as e:  # чаще всего — отозванный токен; клипы остаются в очереди
+                log.error("Загрузка не удалась: %s", e)
+                toast("Chat Was Right: загрузка остановлена",
+                      "Токен YouTube истёк или отозван. Запусти: .venv\\Scripts\\shorts.exe auth — "
+                      "клипы в очереди загрузятся следующим прогоном")
         log.info("Итог прогона: видео %d, новых клипов %d, загружено %d, в очереди %d",
                  done, clips, len(uploaded), len(self.db.clips(status="rendered")))
         return {"videos": done, "clips": clips, "uploaded": len(uploaded)}
