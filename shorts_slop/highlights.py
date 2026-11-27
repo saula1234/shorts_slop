@@ -186,7 +186,8 @@ def _ask_chunk(llm: LLM, chunk: list[dict], idx: int, total: int, meta: dict, si
                                   ideal_lo=max(settings.clip_min_sec, 20), ideal_hi=min(settings.clip_max_sec, 35),
                                   per_chunk=3, lang_name=lang_name(lang))
     user = f"{_context_header(meta)}\n\nTranscript fragment {idx + 1}/{total}:\n" + "\n".join(rows)
-    data = llm.json(system, user)
+    # первичный поиск — без рассуждений: это ~90% стоимости, а финальное решение всё равно за ранжированием
+    data = llm.json(system, user, thinking=settings.llm_think_scan)
 
     out = []
     for item in data.get("clips") or []:

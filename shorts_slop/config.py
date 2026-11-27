@@ -35,6 +35,7 @@ class Settings:
     deepseek_base_url: str
     deepseek_model: str
     llm_workers: int
+    llm_think_scan: bool
     llm_price_in: float
     llm_price_in_cached: float
     llm_price_out: float
@@ -92,6 +93,7 @@ class Settings:
             deepseek_base_url=_get("DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
             deepseek_model=_get("DEEPSEEK_MODEL", "deepseek-flash"),
             llm_workers=_int("LLM_WORKERS", 4),
+            llm_think_scan=_bool("LLM_THINK_SCAN", False),
             # USD за 1M токенов, дневной (peak) тариф deepseek-flash на 2026-11
             llm_price_in=_float("LLM_PRICE_IN", 0.30),
             llm_price_in_cached=_float("LLM_PRICE_IN_CACHED", 0.006),
