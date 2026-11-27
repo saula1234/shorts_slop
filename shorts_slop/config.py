@@ -100,7 +100,9 @@ class Settings:
             whisper_device=_get("WHISPER_DEVICE", "auto"),
             whisper_compute_type=_get("WHISPER_COMPUTE_TYPE", "auto"),
             whisper_language=_get("WHISPER_LANGUAGE"),
-            whisper_batch_size=_int("WHISPER_BATCH_SIZE", 8),
+            # 1 = последовательный режим: на реальном стриме +8% слов (тихие реплики игры, повторы в крике)
+            # ценой ~2x времени (75 мин аудио ≈ 1.5 мин на RTX 3060 Laptop). >1 = батчевый, быстрее.
+            whisper_batch_size=_int("WHISPER_BATCH_SIZE", 1),
             max_height=_int("MAX_HEIGHT", 1080),
             min_source_duration=_int("MIN_SOURCE_DURATION", 300),
             keep_source=_bool("KEEP_SOURCE", True),

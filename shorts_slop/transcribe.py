@@ -65,9 +65,18 @@ def load_wav_16k(path: Path) -> np.ndarray:
     return out[:pos]
 
 
+def _params(settings: Settings) -> dict[str, Any]:
+    return {"model": settings.whisper_model, "batch_size": settings.whisper_batch_size,
+            "language": settings.whisper_language or None}
+
+
 def transcribe(audio_path: Path, out_path: Path, settings: Settings) -> dict[str, Any]:
     if out_path.exists():
-        return json.loads(out_path.read_text("utf-8"))
+        cached = json.loads(out_path.read_text("utf-8"))
+        if cached.get("params") == _params(settings):
+            return cached
+        log.info("Параметры whisper изменились (%s -> %s) — транскрибирую заново",
+                 cached.get("params"), _params(settings))
 
     _add_cuda_dll_paths()
     from faster_whisper import BatchedInferencePipeline, WhisperModel
@@ -86,7 +95,8 @@ def transcribe(audio_path: Path, out_path: Path, settings: Settings) -> dict[str
     else:
         segments, info = model.transcribe(audio, condition_on_previous_text=False, **common)
 
-    result: dict[str, Any] = {"language": info.language, "duration": info.duration, "segments": []}
+    result: dict[str, Any] = {"language": info.language, "duration": info.duration,
+                              "params": _params(settings), "segments": []}
     last_log = time.time()
     for seg in segments:
         words = [

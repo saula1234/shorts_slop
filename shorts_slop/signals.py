@@ -1,6 +1,7 @@
 """Невербальные сигналы «тут что-то происходит»: всплески громкости и YouTube heatmap (Most replayed)."""
 from __future__ import annotations
 
+import bisect
 import math
 import wave
 from pathlib import Path
@@ -46,9 +47,12 @@ def smooth(x: np.ndarray, k: int = 3) -> np.ndarray:
 
 
 class Signals:
-    def __init__(self, loud_z: np.ndarray, heat: np.ndarray | None):
+    def __init__(self, loud_z: np.ndarray, heat: np.ndarray | None,
+                 events: list[tuple[float, str]] | None = None):
         self.loud_z = loud_z
         self.heat = heat
+        self.events = sorted(events or [])
+        self._event_times = [t for t, _ in self.events]
         self._sorted_z = np.sort(loud_z) if len(loud_z) else loud_z
         # «громко» = топ-3% секунд ЭТОГО видео. Абсолютный порог (раньше z>=2) не работал:
         # звук стримов сильно компрессирован, на реальном стриме max z был 1.64 → ноль меток.
@@ -56,7 +60,8 @@ class Signals:
         self.loud_threshold = max(0.5, float(np.percentile(loud_z, 97))) if len(loud_z) else 0.5
 
     @classmethod
-    def build(cls, wav_path: Path, heatmap: list[dict[str, Any]] | None, duration: float | None) -> "Signals":
+    def build(cls, wav_path: Path, heatmap: list[dict[str, Any]] | None, duration: float | None,
+              events: list[tuple[float, str]] | None = None) -> "Signals":
         loud = loudness_per_second(wav_path)
         loud_z = smooth(robust_z(loud), 3) if len(loud) else loud
         heat = None
@@ -67,7 +72,21 @@ class Signals:
                 s = max(0, int(h.get("start_time", 0)))
                 e = min(n, max(s + 1, int(math.ceil(h.get("end_time", s + 1)))))
                 heat[s:e] = np.maximum(heat[s:e], float(h.get("value", 0)))
-        return cls(loud_z, heat)
+        return cls(loud_z, heat, events)
+
+    def events_in(self, start: float, end: float) -> list[str]:
+        """Звуковые события (SCREAMING, LAUGHTER...) в окне, без повторов, в порядке появления."""
+        i = bisect.bisect_left(self._event_times, start)
+        j = bisect.bisect_left(self._event_times, end)
+        return list(dict.fromkeys(tag for _, tag in self.events[i:j]))
+
+    def event_counts(self, start: float, end: float) -> dict[str, int]:
+        i = bisect.bisect_left(self._event_times, start)
+        j = bisect.bisect_left(self._event_times, end)
+        counts: dict[str, int] = {}
+        for _, tag in self.events[i:j]:
+            counts[tag] = counts.get(tag, 0) + 1
+        return counts
 
     @staticmethod
     def _slice(arr: np.ndarray, start: float, end: float) -> np.ndarray:
@@ -93,7 +112,7 @@ class Signals:
 
     def marks(self, start: float, end: float) -> list[str]:
         """Метки для строки транскрипта, которые видит LLM."""
-        out = []
+        out = self.events_in(start, end)
         z = self._slice(self.loud_z, start, end)
         if len(z) and float(z.max()) >= self.loud_threshold:
             out.append("LOUD")

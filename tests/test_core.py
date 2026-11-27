@@ -3,6 +3,7 @@ from pathlib import Path
 
 import numpy as np
 
+from shorts_slop.captions import parse_json3
 from shorts_slop.config import Settings
 from shorts_slop.highlights import (Candidate, build_lines, combine_score, parse_ts, rank_candidates, select,
                                    snap)
@@ -89,6 +90,19 @@ def test_signals(tmp_path: Path):
     assert "LOUD" in sig.marks(29, 33) and "REPLAYED" in sig.marks(29, 33)
     assert "LOUD" not in sig.marks(5, 10)
     assert sig.audio_score(28, 34) > sig.audio_score(5, 11)
+
+
+def test_parse_youtube_sound_events():
+    data = {"events": [
+        {"tStartMs": 1000, "segs": [{"utf8": "It's the wrong one."}, {"utf8": " [screaming]", "tOffsetMs": 500}]},
+        {"tStartMs": 5000, "segs": [{"utf8": "You [ __ ] liars [Laughter]"}]},
+        {"tStartMs": 9000, "segs": [{"utf8": "[music]"}, {"utf8": "[смех]", "tOffsetMs": 200}]},
+    ]}
+    assert parse_json3(data) == [(1.5, "SCREAMING"), (5.0, "LAUGHTER"), (9.2, "LAUGHTER")]
+    sig = Signals(np.zeros(20, dtype=np.float32), None, [(1.5, "SCREAMING"), (5.0, "LAUGHTER"), (6.0, "LAUGHTER")])
+    assert sig.marks(1, 2)[0] == "SCREAMING"
+    assert sig.event_counts(0, 10) == {"SCREAMING": 1, "LAUGHTER": 2}
+    assert sig.events_in(7, 10) == []
 
 
 def test_filter_graph():

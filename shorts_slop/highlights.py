@@ -36,8 +36,9 @@ A great Short:
 - is SHORT: {min_sec:.0f}-{max_sec:.0f} seconds, ideally {ideal_lo:.0f}-{ideal_hi:.0f}. Start as close to the hook as
   possible (cut the setup and warm-up talk) and end right after the payoff. Tighter clips get watched to the end.
 
-Hints: lines tagged [LOUD] had a spike in audio volume (shouting, laughter, hype). Lines tagged [REPLAYED]
-were re-watched by many viewers. These are strong signals, but the actual content matters most.
+Hints: lines tagged [SCREAMING], [LAUGHTER], [CHEERING], [APPLAUSE], [GASP] are sound events detected by
+YouTube's captioning (real screaming/laughter in the audio). [LOUD] = one of the loudest moments of the stream.
+[REPLAYED] = re-watched by many viewers. These are strong signals, but the actual content matters most.
 The transcript is auto-generated, has no speaker labels and may contain recognition errors.
 
 Avoid: sponsor reads/ads, reading donations routinely, waiting/loading screens, dead air, setup talk,
@@ -266,18 +267,22 @@ perform as a standalone Short:
 Compare the clips with each other and use the full 0-100 range — scores MUST differentiate (no ties at the top).
 Set "post": false for clips you would not publish at all.
 "audio" is how loud/intense the clip is compared to the rest of the stream (percentile).
+"sound events" are screaming/laughter/cheering detected in the audio by YouTube captioning.
 
 Respond with json only, in this format (include every id exactly once, best first):
 {"ranking": [{"id": 3, "score": 87, "post": true, "verdict": "one short sentence"}]}"""
 
 
-def rank_candidates(llm: LLM, cands: list[Candidate], lines: list[dict], meta: dict) -> None:
+def rank_candidates(llm: LLM, cands: list[Candidate], lines: list[dict], meta: dict,
+                    signals: Signals | None = None) -> None:
     """Один запрос: LLM видит всех кандидатов сразу и ставит сравнительный балл. Мутирует cands."""
     blocks = []
     for i, c in enumerate(cands):
         text = clip_text(lines, c.start, c.end)
+        counts = signals.event_counts(c.start, c.end) if signals else {}
+        ev = ", ".join(f"{k.lower()} x{v}" for k, v in counts.items()) or "none"
         blocks.append(
-            f"### Clip {i} | {c.duration:.0f}s | {c.category} | audio {c.audio:.0%}\n"
+            f"### Clip {i} | {c.duration:.0f}s | {c.category} | audio {c.audio:.0%} | sound events: {ev}\n"
             f"Hook: {c.hook}\nJunior editor's note: {c.reason}\nTranscript: {text[:1500]}"
         )
     user = _context_header(meta) + "\n\nCandidates:\n\n" + "\n\n".join(blocks)
@@ -350,7 +355,7 @@ def find_highlights(transcript: dict, signals: Signals, meta: dict, llm: LLM, se
     pool = select(scored, MAX_RANK_POOL)
     if len(pool) > 1:
         try:
-            rank_candidates(llm, pool, lines, meta)
+            rank_candidates(llm, pool, lines, meta, signals)
             for c in pool:
                 c.score = combine_score(c)
         except Exception as e:

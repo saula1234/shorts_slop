@@ -11,6 +11,7 @@ from typing import Any
 import yaml
 
 from shorts_slop import download as dl
+from shorts_slop.captions import fetch_sound_events
 from shorts_slop.config import Settings
 from shorts_slop.db import DB
 from shorts_slop.highlights import Candidate, build_lines, clip_text, find_highlights
@@ -75,7 +76,9 @@ class Pipeline:
             transcript = transcribe(wav, work / "transcript.json", self.s)
             self.db.set_video_status(key, "transcribed")
 
-            signals = Signals.build(wav, meta.get("heatmap"), transcript.get("duration"))
+            events = (fetch_sound_events(meta.get("webpage_url") or url, work, self.s)
+                      if (meta.get("extractor_key") or "").lower() == "youtube" else [])
+            signals = Signals.build(wav, meta.get("heatmap"), transcript.get("duration"), events)
             if meta.get("heatmap"):
                 log.info("Есть YouTube heatmap (Most replayed) — используем как сигнал")
             lang = self._lang(transcript)
