@@ -65,8 +65,43 @@ Genius Bimbos $1.75/1K; Michael Sartain **$1.50/1K на YouTube**; Chris Heyn $1
 7. **AI/автонарезка**: ни запрета, ни разрешения не найдено → шаг ручного одобрения клипов перед загрузкой.
 8. Кампании как конфиг: источник, обязательные хэштеги/упоминания, текст disclosure, лимиты длины.
 
+## Ограничение: выплаты Whop / Content Rewards
+
+Whop (через него платит Content Rewards) **не делает выплаты в Россию** и другие страны под санкциями
+(Беларусь, Куба, Иран, КНДР, Сирия, Венесуэла, ряд регионов Украины). Условия Content Rewards (п. 15.1–15.2):
+для жителей таких стран — удержание выплат, заморозка или удаление аккаунта. Обходы (чужие данные, «другая страна»)
+не рассматриваем.
+
+## Русскоязычный рынок (данные на 28.11.2026)
+
+| Площадка | Ставка | Где засчитываются просмотры | Выплаты | Юр. сторона | Оценка |
+|---|---|---|---|---|---|
+| **[Клипни](https://klipni.com/)** | **40–60 ₽ / 1000** (≈ $0.5–0.7), лимит на ролик — в кампании | YouTube Shorts, VK Клипы, TikTok, Reels* | на банковские реквизиты, до 5 раб. дней, без минимума; комиссия 5 % | оферта по праву РФ; **нужен налоговый статус** (самозанятость/ИП, чек «Мой налог» за 3 дня); **ERID-токен автор обязан разместить точно**; ролик публичен ≥ 30 дней; холд до 180 дней | ✅ основной кандидат: прозрачно и легально |
+| **[cliper.work](https://cliper.work/)** | $20–300 за 100K (пример: $40 за 100K) | TikTok, YouTube Shorts | **USDT от $5**, вручную | условий/оферты на странице нет, дата не указана | ⚠️ вторичный, проверять малыми суммами |
+| Mellstroy | ~$20 за 100K (по сводке DareBay, 09.2026) | — | — | официальных правил не найдено; контент тесно связан с казино | ❌ пропускаем |
+| Clipster, PromoteFun, ClipFlip | разное | разное | разное | упоминают iGaming/гемблинг | ❌ реклама азартных игр в РФ запрещена |
+
+\* Instagram (Meta) признан в РФ экстремистской организацией — Reels не используем.
+
+Все кампании Клипни — от брендов/рекламодателей; есть ли там именно нарезки стримеров, смотреть в каталоге.
+Предостережение Клипни: «заданий», где просят сначала заплатить, внести депозит или купить «доступ к заказам», — избегать.
+
+**Что это значит для пайплайна:** отдельный русскоязычный канал (и аккаунт VK для VK Клипов), загрузка в VK Клипы
+через VK API, поддержка нескольких каналов (свой токен на канал), вставка ERID/маркировки «Реклама» по брифу,
+язык метаданных — по кампании.
+
 ## Источники
 
+- [Клипни — сколько платят за нарезки](https://klipni.com/blog/skolko-platyat-za-narezki)
+- [Клипни — кто платит за нарезки](https://klipni.com/blog/kto-platit-za-narezki)
+- [Клипни — оферта автора (ред. 21.10.2026)](https://klipni.com/legal/terms)
+- [cliper.work](https://cliper.work/)
+- [Как заработать на нарезках: 18 платформ (cpalenta)](https://cpalenta.ru/kak-zarabotat-na-narezkah-18-platform-gde-est-rekly-i-oplata-po-cpm/)
+- [Клиппинг в 2026 году (traffnews)](https://traffnews.com/moneymaking/klipping-v-2026-godu/)
+- [$36M for Clips (Palai)](https://palai.media/en/articles/how-much-streamer-clippers-really-earn)
+- [Whop — Set Up Payouts](https://docs.whop.com/manage-your-business/manage-payouts/set-up-payouts)
+- [Whop — Supported Regions](https://docs.whop.com/whop-finance/supported-regions)
+- [Content Rewards — Creator Terms](https://contentrewards.com/terms)
 - [YouTube Shorts monetization policies](https://support.google.com/youtube/answer/12504220?hl=en)
 - [Learn about Content ID claims](https://support.google.com/youtube/answer/6013276?hl=en-GB)
 - [Clyper — clipping programs 2026](https://www.clyper.io/clipping-programs)
