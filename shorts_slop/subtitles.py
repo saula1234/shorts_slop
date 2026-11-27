@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from shorts_slop.config import Settings
+from shorts_slop.profanity import is_profane, mask
 
 W, H = 1080, 1920
 
@@ -53,8 +54,10 @@ def group_words(words: list[dict], max_words: int = 3, max_chars: int = 18, gap:
     return groups
 
 
-def _display(word: str, upper: bool) -> str:
+def _display(word: str, upper: bool, censor: bool = True) -> str:
     word = word.rstrip(",.")  # запятые/точки на экране только мешают, ?! оставляем
+    if censor and is_profane(word):
+        word = mask(word)
     return _esc(word.upper() if upper else word)
 
 
@@ -89,7 +92,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 we = ws + 0.05
             parts = []
             for k, x in enumerate(g):
-                t = _display(x["word"], settings.subtitle_uppercase)
+                t = _display(x["word"], settings.subtitle_uppercase, settings.censor_profanity)
                 parts.append(f"{{\\c{hl}\\fscx110\\fscy110}}{t}{{\\r}}" if k == wi else t)
             events.append(
                 f"Dialogue: 0,{_ass_time(ws - start)},{_ass_time(we - start)},Default,,0,0,0,,{' '.join(parts)}"

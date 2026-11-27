@@ -20,6 +20,7 @@ Rules:
   (streamer name, game or podcast name, topic).
 - tags: 8-15 search phrases: streamer/guest names, game or show name, topic, type of moment, generic clip terms.
 - hashtags: 3-5 hashtags without spaces, most relevant first.
+- no profanity, slurs or sexual words anywhere (not even censored like "f*ck") — they trigger age restriction.
 
 Respond with json only, in this format:
 {{"title": "...", "description": "...", "tags": ["...", "..."], "hashtags": ["#...", "#..."]}}"""

@@ -71,6 +71,7 @@ class Settings:
     subtitle_margin_v: int
     subtitle_uppercase: bool
     subtitle_highlight: str
+    censor_profanity: bool
 
     output_language: str
 
@@ -141,6 +142,8 @@ class Settings:
             subtitle_margin_v=_int("SUBTITLE_MARGIN_V", 440),
             subtitle_uppercase=_bool("SUBTITLE_UPPERCASE", True),
             subtitle_highlight=_get("SUBTITLE_HIGHLIGHT", "FFE400"),
+            # маска мата в субтитрах + заглушение в звуке (иначе YouTube ставит 18+ и ролик не идёт в ленту)
+            censor_profanity=_bool("CENSOR_PROFANITY", True),
             output_language=_get("OUTPUT_LANGUAGE", "auto"),
             youtube_client_secrets=Path(_get("YOUTUBE_CLIENT_SECRETS", "client_secret.json")),
             youtube_token=Path(_get("YOUTUBE_TOKEN", "token.json")),

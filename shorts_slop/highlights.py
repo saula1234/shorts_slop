@@ -43,6 +43,9 @@ The transcript is auto-generated, has no speaker labels and may contain recognit
 
 Avoid: sponsor reads/ads, reading donations routinely, waiting/loading screens, dead air, setup talk,
 moments that need earlier context, things that are only funny visually with no sign of it in the text.
+Also avoid moments whose payoff depends on slurs, sexual content or graphic violence: YouTube age-restricts
+those and age-restricted Shorts get almost no reach. Strong swear words will be bleeped in the final clip,
+so pick moments that still work with the swearing muted.
 
 Be picky: return 0 to {per_chunk} clips for this fragment — only ones you would actually post.
 Score honestly from 1 to 10 (10 = likely viral, 7 = solid, below 6 = don't post).
@@ -263,7 +266,9 @@ perform as a standalone Short:
 - hook strength in the first 1-2 seconds,
 - understandable with zero context,
 - payoff (punchline, twist, fail/win, emotion) and rewatch/share potential,
-- pacing: shorter and tighter beats long and slow.
+- pacing: shorter and tighter beats long and slow,
+- advertiser-friendly: penalize clips built around slurs, sexual content or nonstop swearing (they get
+  age-restricted and lose reach); strong swear words will be bleeped.
 
 Compare the clips with each other and use the full 0-100 range — scores MUST differentiate (no ties at the top).
 Set "post": false for clips you would not publish at all.

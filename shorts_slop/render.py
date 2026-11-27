@@ -35,7 +35,8 @@ def subtitle_margin(settings: Settings, layout: Layout | None) -> int:
     return settings.subtitle_margin_v
 
 
-def build_filter(settings: Settings, ass_name: str | None, layout: Layout | None = None) -> str:
+def build_filter(settings: Settings, ass_name: str | None, layout: Layout | None = None,
+                 mute: list[tuple[float, float]] | None = None) -> str:
     mode = layout.mode if layout else settings.layout
     if mode == "stack" and layout and layout.face:
         ch = cam_height(settings)
@@ -68,12 +69,17 @@ def build_filter(settings: Settings, ass_name: str | None, layout: Layout | None
     if ass_name:
         video += f",subtitles={ass_name}"
     video += ",format=yuv420p[v]"
-    audio = "[0:a]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a]"
+    audio = "[0:a]"
+    if mute:
+        # время t — от начала клипа (-ss стоит перед -i). Кавычки защищают запятые внутри between()
+        cond = "+".join(f"between(t,{s:.2f},{e:.2f})" for s, e in mute)
+        audio += f"volume=enable='{cond}':volume=0,"
+    audio += "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a]"
     return f"{video};{audio}"
 
 
 def render_clip(settings: Settings, src: Path, start: float, end: float, ass: Path | None, out: Path,
-                layout: Layout | None = None) -> Path:
+                layout: Layout | None = None, mute: list[tuple[float, float]] | None = None) -> Path:
     out.parent.mkdir(parents=True, exist_ok=True)
     enc = ENCODERS.get(settings.video_encoder)
     if enc is None:
@@ -81,7 +87,7 @@ def render_clip(settings: Settings, src: Path, start: float, end: float, ass: Pa
     tmp = out.with_name(out.stem + ".tmp.mp4")
     args = [
         "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", str(src.resolve()),
-        "-filter_complex", build_filter(settings, ass.name if ass else None, layout),
+        "-filter_complex", build_filter(settings, ass.name if ass else None, layout, mute),
         "-map", "[v]", "-map", "[a]",
         *enc,
         "-c:a", "aac", "-b:a", "192k",

@@ -21,7 +21,8 @@ from shorts_slop.metadata import build_metadata
 from shorts_slop.layout import choose_layout
 from shorts_slop.render import render_clip, subtitle_margin
 from shorts_slop.signals import Signals
-from shorts_slop.subtitles import write_ass
+from shorts_slop.profanity import mute_intervals
+from shorts_slop.subtitles import clip_words, write_ass
 from shorts_slop.transcribe import transcribe
 
 log = logging.getLogger(__name__)
@@ -146,6 +147,14 @@ class Pipeline:
         log.info("  кусок видео: %s, начало %.2f c (запрашивали %.2f)", section.name, offset, want)
         return section, offset
 
+    def _mute(self, transcript: dict, start: float, end: float) -> list[tuple[float, float]]:
+        if not self.s.censor_profanity:
+            return []
+        spans = mute_intervals(clip_words(transcript, start, end), start)
+        if spans:
+            log.info("  цензура: заглушено слов/фрагментов: %d", len(spans))
+        return spans
+
     def log_cost(self) -> None:
         if self._llm is not None:
             log.info(self._llm.report())
@@ -180,7 +189,7 @@ class Pipeline:
                 ass = write_ass(transcript, r["start"], r["end"], clip_dir / "subs.ass", self.s,
                                 margin_v=subtitle_margin(self.s, layout))
                 out = render_clip(self.s, src, r["start"] - offset, r["end"] - offset, ass,
-                                  clip_dir / "short.mp4", layout)
+                                  clip_dir / "short.mp4", layout, mute=self._mute(transcript, r["start"], r["end"]))
                 if m:
                     m["layout"] = layout.to_dict()
                     meta_path.write_text(json.dumps(m, ensure_ascii=False, indent=2), "utf-8")
@@ -206,7 +215,8 @@ class Pipeline:
             # субтитры считаются от абсолютного времени транскрипта — смещение куска на них не влияет
             ass = write_ass(a["transcript"], c.start, c.end, clip_dir / "subs.ass", self.s,
                             margin_v=subtitle_margin(self.s, layout))
-            out = render_clip(self.s, src, c.start - offset, c.end - offset, ass, clip_dir / "short.mp4", layout)
+            out = render_clip(self.s, src, c.start - offset, c.end - offset, ass, clip_dir / "short.mp4", layout,
+                              mute=self._mute(a["transcript"], c.start, c.end))
             (clip_dir / "meta.json").write_text(
                 json.dumps({**md, "candidate": c.to_dict(), "layout": layout.to_dict(),
                             "source": a["meta"].get("webpage_url"), "source_file": str(src),

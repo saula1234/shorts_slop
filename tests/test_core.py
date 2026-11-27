@@ -9,6 +9,7 @@ from shorts_slop.highlights import (Candidate, build_lines, combine_score, parse
                                    snap)
 from shorts_slop.layout import Layout, _best_static_face, center_crop, facecam_crop
 from shorts_slop.media import find_offset
+from shorts_slop.profanity import is_profane, mask, mute_intervals
 from shorts_slop.metadata import _hashtags, fit_tags
 from shorts_slop.render import build_filter
 from shorts_slop.signals import Signals
@@ -121,6 +122,23 @@ def test_find_offset_by_audio(tmp_path: Path):
             w.writeframes((np.clip(data, -1, 1) * 32767).astype(np.int16).tobytes())
     found = find_offset(Settings.from_env(), section, full, expected=18.0)
     assert abs(found - true_start) < 0.01
+
+
+def test_profanity_mask_and_mute():
+    assert is_profane("FUCKING,") and is_profane("motherfucker") and is_profane("Bullshit!")
+    assert is_profane("nigga") and is_profane("dick")
+    assert not is_profane("damn") and not is_profane("hell") and not is_profane("Dickens") \
+        and not is_profane("cocktail") and not is_profane("assassin")
+    assert mask("fucking,") == "f******,"
+    words = [{"start": 10.0, "end": 10.3, "word": "you"}, {"start": 10.3, "end": 10.7, "word": "fucking"},
+             {"start": 10.72, "end": 11.0, "word": "liars."}, {"start": 12.0, "end": 12.4, "word": "shit!"}]
+    spans = mute_intervals(words, clip_start=9.0)
+    assert len(spans) == 2 and abs(spans[0][0] - 1.26) < 1e-6 and abs(spans[1][1] - 3.44) < 1e-6
+    s = Settings.from_env()
+    fc = build_filter(s, None, None, mute=spans)
+    assert "volume=enable='between(t,1.26,1.74)+between(t,2.96,3.44)':volume=0" in fc
+    tr = {"segments": [{"start": 10.0, "end": 11.0, "words": words[:3]}]}
+    assert "F******" in build_ass(tr, 9.0, 12.0, s) and "FUCKING" not in build_ass(tr, 9.0, 12.0, s)
 
 
 def test_filter_graph():
