@@ -6,8 +6,11 @@ import logging
 import os
 import site
 import time
+import wave
 from pathlib import Path
 from typing import Any
+
+import numpy as np
 
 from shorts_slop.config import Settings
 
@@ -42,6 +45,26 @@ def _resolve_device(settings: Settings) -> tuple[str, str]:
     return device, compute
 
 
+def load_wav_16k(path: Path) -> np.ndarray:
+    """Читаем наш 16 kHz mono WAV сами, блоками в заранее выделенный массив.
+    Путь в faster-whisper не передаём: его decode_audio ломается на свежих PyAV
+    (`open() got an unexpected keyword argument 'metadata_errors'`), а заодно
+    экономим память — 8 ч аудио = ~1.8 ГБ float32 без промежуточных копий."""
+    with wave.open(str(path), "rb") as w:
+        if w.getframerate() != 16000 or w.getnchannels() != 1 or w.getsampwidth() != 2:
+            raise ValueError(f"{path}: ожидается 16 kHz mono 16-bit PCM")
+        n = w.getnframes()
+        out = np.empty(n, dtype=np.float32)
+        pos, block = 0, 16000 * 60
+        while pos < n:
+            chunk = np.frombuffer(w.readframes(block), dtype=np.int16)
+            if not len(chunk):
+                break
+            out[pos:pos + len(chunk)] = chunk / 32768.0
+            pos += len(chunk)
+    return out[:pos]
+
+
 def transcribe(audio_path: Path, out_path: Path, settings: Settings) -> dict[str, Any]:
     if out_path.exists():
         return json.loads(out_path.read_text("utf-8"))
@@ -53,14 +76,15 @@ def transcribe(audio_path: Path, out_path: Path, settings: Settings) -> dict[str
     log.info("Транскрибирую (%s, %s/%s)...", settings.whisper_model, device, compute)
     model = WhisperModel(settings.whisper_model, device=device, compute_type=compute)
 
+    audio = load_wav_16k(audio_path)
     common = dict(word_timestamps=True, vad_filter=True, beam_size=5,
                   language=settings.whisper_language or None)
     if settings.whisper_batch_size > 1:
         segments, info = BatchedInferencePipeline(model=model).transcribe(
-            str(audio_path), batch_size=settings.whisper_batch_size, **common
+            audio, batch_size=settings.whisper_batch_size, **common
         )
     else:
-        segments, info = model.transcribe(str(audio_path), condition_on_previous_text=False, **common)
+        segments, info = model.transcribe(audio, condition_on_previous_text=False, **common)
 
     result: dict[str, Any] = {"language": info.language, "duration": info.duration, "segments": []}
     last_log = time.time()

@@ -101,6 +101,7 @@ def download(url: str, work_dir: Path, settings: Settings) -> tuple[Path, dict[s
         "retries": 10,
         "fragment_retries": 10,
         "progress_hooks": [_Progress()],
+        "noprogress": True,  # свой _Progress логирует раз в 10 c вместо сотен строк
     }
     log.info("Скачиваю %s", url)
     with yt_dlp.YoutubeDL(opts) as ydl:

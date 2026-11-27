@@ -77,11 +77,15 @@ class Pipeline:
             if meta.get("heatmap"):
                 log.info("Есть YouTube heatmap (Most replayed) — используем как сигнал")
             lang = self._lang(transcript)
-            cands = find_highlights(transcript, signals, meta, self.llm, self.s,
-                                    max_clips or self.s.clips_per_video, lang)
-            (work / "highlights.json").write_text(
-                json.dumps([c.to_dict() for c in cands], ensure_ascii=False, indent=2), "utf-8"
-            )
+            hl_path = work / "highlights.json"
+            limit = max_clips or self.s.clips_per_video
+            if hl_path.exists() and not force:
+                # кеш: повторный find/process не тратит LLM и даёт тот же набор моментов
+                cands = [Candidate(**d) for d in json.loads(hl_path.read_text("utf-8"))][:limit]
+                log.info("Моменты взяты из кеша %s (--force для нового анализа)", hl_path.name)
+            else:
+                cands = find_highlights(transcript, signals, meta, self.llm, self.s, limit, lang)
+                hl_path.write_text(json.dumps([c.to_dict() for c in cands], ensure_ascii=False, indent=2), "utf-8")
             self.db.set_video_status(key, "analyzed")
         except Exception as e:
             self.db.set_video_status(key, "failed", str(e)[:2000])
