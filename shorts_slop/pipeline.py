@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -101,6 +102,9 @@ class Pipeline:
         a = self.analyze(url, max_clips=max_clips, force=force)
         key = a["key"]
         if force:
+            for r in self.db.clips(video_id=key):
+                if r["status"] != "uploaded":
+                    shutil.rmtree(a["work"] / "clips" / f"{r['id']:05d}", ignore_errors=True)
             self.db.delete_unpublished_clips(key)
         lines = build_lines(a["transcript"])
         clip_ids = []

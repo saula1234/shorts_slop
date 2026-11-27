@@ -58,11 +58,13 @@ def find(url: str, max_clips: Optional[int] = typer.Option(None, "--max-clips", 
         raise typer.Exit(0)
     p.log_cost()
     t = Table(title=f"Моменты: {a['meta'].get('title', '')}")
-    for col in ("#", "start", "dur", "score", "llm", "audio", "heat", "type", "hook"):
+    for col in ("#", "start", "dur", "score", "rank", "llm", "audio", "heat", "type", "hook / verdict"):
         t.add_column(col)
     for i, c in enumerate(a["candidates"], 1):
-        t.add_row(str(i), fmt_ts(c.start), f"{c.duration:.0f}s", f"{c.score:.2f}", f"{c.llm_score:.0f}",
-                  f"{c.audio:.2f}", "-" if c.heat is None else f"{c.heat:.2f}", c.category, c.hook[:80])
+        t.add_row(str(i), fmt_ts(c.start), f"{c.duration:.0f}s", f"{c.score:.2f}",
+                  "-" if c.rank is None else f"{c.rank:.0f}", f"{c.llm_score:.0f}", f"{c.audio:.2f}",
+                  "-" if c.heat is None else f"{c.heat:.2f}", c.category,
+                  f"{c.hook[:70]}\n[dim]{c.verdict[:100]}[/dim]" if c.verdict else c.hook[:80])
     console.print(t)
 
 

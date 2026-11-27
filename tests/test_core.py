@@ -4,7 +4,8 @@ from pathlib import Path
 import numpy as np
 
 from shorts_slop.config import Settings
-from shorts_slop.highlights import Candidate, build_lines, parse_ts, select, snap
+from shorts_slop.highlights import (Candidate, build_lines, combine_score, parse_ts, rank_candidates, select,
+                                   snap)
 from shorts_slop.layout import Layout, _best_static_face, center_crop, facecam_crop
 from shorts_slop.metadata import _hashtags, fit_tags
 from shorts_slop.render import build_filter
@@ -94,6 +95,23 @@ def test_filter_graph():
     s = Settings.from_env()
     fc = build_filter(s, "subs.ass")
     assert "subtitles=subs.ass" in fc and "[v]" in fc and "[a]" in fc
+
+
+def test_ranking_reorders_and_rejects():
+    class StubLLM:
+        def json(self, system, user, **kw):
+            assert "Clip 0" in user and "Clip 2" in user
+            return {"ranking": [{"id": 2, "score": 95, "post": True, "verdict": "best"},
+                                {"id": 0, "score": 60, "post": True},
+                                {"id": 1, "score": 20, "post": False}]}
+
+    lines = build_lines(_transcript(40))
+    cands = [Candidate(0, 20, 8, hook="a"), Candidate(30, 50, 8, hook="b"), Candidate(60, 80, 8, hook="c")]
+    rank_candidates(StubLLM(), cands, lines, {"title": "t"})
+    for c in cands:
+        c.score = combine_score(c)
+    assert [c.rank for c in cands] == [60, 20, 95] and cands[1].post is False
+    assert max(cands, key=lambda c: c.score) is cands[2]
 
 
 def test_static_face_wins_over_moving():

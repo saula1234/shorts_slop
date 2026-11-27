@@ -23,6 +23,7 @@ log = logging.getLogger(__name__)
 
 SENT_END = (".", "!", "?", "…")
 PAD_START, PAD_END = 0.25, 0.35
+MAX_RANK_POOL = 40  # сколько кандидатов максимум отдаём в сравнительное ранжирование
 
 SYSTEM_PROMPT = """You are a senior short-form video editor running a top YouTube Shorts clip channel.
 You receive a timestamped transcript fragment of a long livestream or podcast and pick moments
@@ -32,7 +33,8 @@ A great Short:
 - opens with a hook in the first 1-2 seconds: a bold statement, a question, a sudden reaction, conflict. No slow intros.
 - is self-contained: a viewer with zero context understands what is going on.
 - has a payoff: punchline, twist, epic fail or win, heated argument, shocking fact, hot take, genuine emotion.
-- is {min_sec:.0f}-{max_sec:.0f} seconds long and ends right after the payoff.
+- is SHORT: {min_sec:.0f}-{max_sec:.0f} seconds, ideally {ideal_lo:.0f}-{ideal_hi:.0f}. Start as close to the hook as
+  possible (cut the setup and warm-up talk) and end right after the payoff. Tighter clips get watched to the end.
 
 Hints: lines tagged [LOUD] had a spike in audio volume (shouting, laughter, hype). Lines tagged [REPLAYED]
 were re-watched by many viewers. These are strong signals, but the actual content matters most.
@@ -66,6 +68,9 @@ class Candidate:
     title_idea: str = ""
     audio: float = 0.0
     heat: float | None = None
+    rank: float | None = None      # 0..100 из сравнительного ранжирования всех кандидатов
+    post: bool = True              # ранжировщик может забраковать клип целиком
+    verdict: str = ""
     score: float = 0.0
 
     @property
@@ -177,6 +182,7 @@ def _ask_chunk(llm: LLM, chunk: list[dict], idx: int, total: int, meta: dict, si
         tags = "".join(f" [{m}]" for m in signals.marks(ln["start"], ln["end"]))
         rows.append(f"[{fmt_ts(ln['start'])}] {ln['text']}{tags}")
     system = SYSTEM_PROMPT.format(min_sec=settings.clip_min_sec, max_sec=settings.clip_max_sec,
+                                  ideal_lo=max(settings.clip_min_sec, 20), ideal_hi=min(settings.clip_max_sec, 35),
                                   per_chunk=3, lang_name=lang_name(lang))
     user = f"{_context_header(meta)}\n\nTranscript fragment {idx + 1}/{total}:\n" + "\n".join(rows)
     data = llm.json(system, user)
@@ -242,10 +248,55 @@ def snap(c: Candidate, lines: list[dict], starts: list[float], min_sec: float, m
 
 
 def combine_score(c: Candidate) -> float:
-    llm = max(0.0, min(c.llm_score, 10.0)) / 10.0
+    """Итоговый балл 0..1. Основа — сравнительный ранг (если есть), иначе оценка из фрагмента."""
+    base = c.rank / 100.0 if c.rank is not None else max(0.0, min(c.llm_score, 10.0)) / 10.0
     if c.heat is None:
-        return round(0.75 * llm + 0.25 * c.audio, 4)
-    return round(0.6 * llm + 0.2 * c.audio + 0.2 * c.heat, 4)
+        return round(0.8 * base + 0.2 * c.audio, 4)
+    return round(0.7 * base + 0.15 * c.audio + 0.15 * c.heat, 4)
+
+
+RANK_PROMPT = """You are the head editor of a top YouTube Shorts clip channel. Below are candidate clips
+cut from ONE long stream or podcast by junior editors. Rank them against each other by how well each would
+perform as a standalone Short:
+- hook strength in the first 1-2 seconds,
+- understandable with zero context,
+- payoff (punchline, twist, fail/win, emotion) and rewatch/share potential,
+- pacing: shorter and tighter beats long and slow.
+
+Compare the clips with each other and use the full 0-100 range — scores MUST differentiate (no ties at the top).
+Set "post": false for clips you would not publish at all.
+"audio" is how loud/intense the clip is compared to the rest of the stream (percentile).
+
+Respond with json only, in this format (include every id exactly once, best first):
+{"ranking": [{"id": 3, "score": 87, "post": true, "verdict": "one short sentence"}]}"""
+
+
+def rank_candidates(llm: LLM, cands: list[Candidate], lines: list[dict], meta: dict) -> None:
+    """Один запрос: LLM видит всех кандидатов сразу и ставит сравнительный балл. Мутирует cands."""
+    blocks = []
+    for i, c in enumerate(cands):
+        text = clip_text(lines, c.start, c.end)
+        blocks.append(
+            f"### Clip {i} | {c.duration:.0f}s | {c.category} | audio {c.audio:.0%}\n"
+            f"Hook: {c.hook}\nJunior editor's note: {c.reason}\nTranscript: {text[:1500]}"
+        )
+    user = _context_header(meta) + "\n\nCandidates:\n\n" + "\n\n".join(blocks)
+    data = llm.json(RANK_PROMPT, user, temperature=0.3)
+    seen = set()
+    for item in data.get("ranking") or []:
+        try:
+            i = int(item.get("id"))
+            score = float(item.get("score"))
+        except (TypeError, ValueError):
+            continue
+        if 0 <= i < len(cands) and i not in seen:
+            seen.add(i)
+            cands[i].rank = max(0.0, min(score, 100.0))
+            cands[i].post = bool(item.get("post", True))
+            cands[i].verdict = str(item.get("verdict", ""))[:300]
+    missing = len(cands) - len(seen)
+    if missing:
+        log.warning("Ранжирование: LLM не оценила %d кандидатов — для них оценка из фрагмента", missing)
 
 
 def select(cands: list[Candidate], max_clips: int, max_overlap: float = 0.3) -> list[Candidate]:
@@ -295,6 +346,17 @@ def find_highlights(transcript: dict, signals: Signals, meta: dict, llm: LLM, se
         c.score = combine_score(c)
         scored.append(c)
 
-    picked = select(scored, max_clips)
-    log.info("Кандидатов от LLM: %d, прошли порог: %d, выбрано: %d", len(raw), len(scored), len(picked))
+    # пул без пересечений (дубли из перекрытия фрагментов), затем сравнительное ранжирование
+    pool = select(scored, MAX_RANK_POOL)
+    if len(pool) > 1:
+        try:
+            rank_candidates(llm, pool, lines, meta)
+            for c in pool:
+                c.score = combine_score(c)
+        except Exception as e:
+            log.warning("Ранжирование не удалось (%s) — оставляем оценки из фрагментов", e)
+    rejected = sum(1 for c in pool if not c.post)
+    picked = sorted((c for c in pool if c.post), key=lambda c: c.score, reverse=True)[:max_clips]
+    log.info("Кандидатов от LLM: %d, прошли порог: %d, без дублей: %d, забраковано ранжированием: %d, выбрано: %d",
+             len(raw), len(scored), len(pool), rejected, len(picked))
     return picked
