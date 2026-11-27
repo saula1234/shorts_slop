@@ -48,6 +48,12 @@ def get_credentials(settings: Settings, interactive: bool = False):
     secrets = settings.youtube_client_secrets
     if not secrets.exists():
         raise RuntimeError(f"Нет {secrets}: скачайте OAuth client (Desktop app) из Google Cloud Console")
+    kind = next(iter(json.loads(secrets.read_text("utf-8"))), "")
+    if kind != "installed":
+        raise RuntimeError(
+            f"{secrets} — OAuth-клиент типа '{kind}', а нужен 'Desktop app' (в JSON ключ 'installed'). "
+            "Создайте новый клиент: Google Auth Platform → Clients → Create client → Desktop app"
+        )
     flow = InstalledAppFlow.from_client_secrets_file(str(secrets), SCOPES)
     creds = flow.run_local_server(port=0, access_type="offline", prompt="consent")
     token_path.write_text(creds.to_json(), "utf-8")
