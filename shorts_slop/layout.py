@@ -27,6 +27,7 @@ YUNET_URL = ("https://github.com/opencv/opencv_zoo/raw/main/models/"
 STATIC_TOL = 0.04      # допустимый «дрейф» центра лица, доля ширины/высоты кадра
 MIN_PRESENCE = 0.45    # лицо должно быть хотя бы на такой доле сэмплов
 FACECAM_MAX_W = 0.18   # лицо уже этого (доля ширины кадра) — вебка поверх игры, шире — «лицо во весь кадр»
+CENTER_ZONE = (0.3, 0.7)  # центр лица в этой полосе по ширине — это сцена, а не вебка-оверлей
 
 
 @dataclass
@@ -127,7 +128,11 @@ def choose_layout(settings: Settings, video: Path, start: float, end: float, sam
     if face is None:
         log.info("  раскладка: %s (стабильного лица нет, presence=%.0f%%)", fallback, presence * 100)
         return Layout(mode=fallback, src_w=w, src_h=h, presence=presence)
-    mode = "stack" if face[2] < FACECAM_MAX_W * w else "facecrop"
+    # Вебка-оверлей живёт у края кадра (у Спида — слева, у Kai — справа). Небольшое неподвижное лицо
+    # в центре — это основная сцена (IRL, видеозвонок): «вебка сверху + игра снизу» показала бы её дважды.
+    cx = (face[0] + face[2] / 2) / w
+    is_overlay = face[2] < FACECAM_MAX_W * w and not (CENTER_ZONE[0] <= cx <= CENTER_ZONE[1])
+    mode = "stack" if is_overlay else "facecrop"
     log.info("  раскладка: %s (лицо %dx%d в (%d,%d), presence=%.0f%%)",
              mode, face[2], face[3], face[0], face[1], presence * 100)
     return Layout(mode=mode, src_w=w, src_h=h, face=face, presence=presence)

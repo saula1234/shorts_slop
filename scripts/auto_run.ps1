@@ -10,6 +10,8 @@ $log = Join-Path $logDir ("auto-" + (Get-Date -Format "yyyy-MM-dd_HHmm") + ".log
 
 $env:PYTHONIOENCODING = "utf-8"
 $env:COLUMNS = "200"
+# PowerShell 5.1 декодирует вывод python.exe по [Console]::OutputEncoding (OEM 866) — без этого лог в кракозябрах
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 # Не мешаем играм: если видеокарта занята (>= 40% в среднем за ~30 c), ждём и проверяем каждые 10 минут,
 # максимум 8 часов. Работа/браузер видеокарту почти не грузят — тогда стартуем сразу.

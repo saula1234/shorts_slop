@@ -182,9 +182,25 @@ def download_section(url: str, start: float, end: float, out_dir: Path, settings
         "fragment_retries": 10,
         "noprogress": True,
     }
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        ydl.download([url])
-    for p in sorted(out_dir.glob("section*")):
-        if p.suffix.lower() in VIDEO_EXTS:
-            return p
-    raise RuntimeError(f"yt-dlp не создал кусок видео в {out_dir}")
+    # googlevideo/Twitch иногда отвечают 403 на прямые ссылки (протухли, антиспам) — это лечится
+    # повтором со свежими ссылками: каждый заход заново извлекает info и форматы.
+    delays = (0, 10, 30, 90)
+    last_err: Exception | None = None
+    for attempt, delay in enumerate(delays, 1):
+        if delay:
+            log.warning("  кусок видео: попытка %d/%d через %d c (%s)", attempt, len(delays), delay,
+                        str(last_err).splitlines()[0][:120] if last_err else "")
+            time.sleep(delay)
+        for junk in out_dir.glob("section*"):
+            junk.unlink(missing_ok=True)
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                ydl.download([url])
+        except yt_dlp.utils.DownloadError as e:
+            last_err = e
+            continue
+        for p in sorted(out_dir.glob("section*")):
+            if p.suffix.lower() in VIDEO_EXTS:
+                return p
+        last_err = RuntimeError(f"yt-dlp не создал кусок видео в {out_dir}")
+    raise RuntimeError(f"кусок видео не скачался за {len(delays)} попыток: {last_err}")

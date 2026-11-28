@@ -182,18 +182,43 @@ class Pipeline:
             elif m.get("source_file") and Path(m["source_file"]).exists():
                 src, offset = Path(m["source_file"]), float(m.get("source_offset", 0.0))
             else:
-                log.warning("Клип #%d: исходника нет (KEEP_SOURCE=false или кусок удалён) — пропуск", r["id"])
-                continue
+                # куска нет (например, упал на 403) — скачиваем заново. Полного WAV уже может не быть,
+                # тогда смещение по звуку не измерить: берём запрошенное (yt-dlp+ffmpeg режут точно)
+                video = self.db.get_video(r["video_id"])
+                if not video:
+                    log.warning("Клип #%d: нет ни исходника, ни ссылки на видео — пропуск", r["id"])
+                    continue
+                want = max(0.0, r["start"] - self.s.section_pad)
+                try:
+                    src = dl.download_section(video["url"], want, r["end"] + self.s.section_pad, clip_dir, self.s)
+                except Exception as e:
+                    log.warning("Клип #%d: кусок видео не скачался: %s", r["id"], e)
+                    continue
+                wav = work / "audio.wav"
+                offset = find_offset(self.s, src, wav, want) if wav.exists() else want
+                m = {**m, "source_file": str(src), "source_offset": offset}
             try:
+                has_title = bool(r["title"])
+                if not has_title:  # клип упал до генерации метаданных — догенерируем (1 дешёвый запрос)
+                    info = json.loads((work / "info.json").read_text("utf-8"))
+                    lang = r["language"] or self._lang(transcript)
+                    cand = Candidate(start=r["start"], end=r["end"], llm_score=r["llm_score"] or 0,
+                                     category=r["category"] or "", hook=r["hook"] or "", reason=r["reason"] or "")
+                    md = build_metadata(self.llm, cand, clip_text(build_lines(transcript), r["start"], r["end"]),
+                                        info, lang)
+                    self.db.update_clip(r["id"], title=md["title"], description=md["description"],
+                                        tags=json.dumps(md["tags"], ensure_ascii=False))
+                    m = {**m, **md, "source": info.get("webpage_url")}
+                    has_title = True
                 layout = choose_layout(self.s, src, r["start"] - offset, r["end"] - offset)
                 ass = write_ass(transcript, r["start"], r["end"], clip_dir / "subs.ass", self.s,
                                 margin_v=subtitle_margin(self.s, layout))
                 out = render_clip(self.s, src, r["start"] - offset, r["end"] - offset, ass,
                                   clip_dir / "short.mp4", layout, mute=self._mute(transcript, r["start"], r["end"]))
-                if m:
-                    m["layout"] = layout.to_dict()
-                    meta_path.write_text(json.dumps(m, ensure_ascii=False, indent=2), "utf-8")
-                self.db.update_clip(r["id"], status="rendered" if r["title"] else r["status"],
+                m["layout"] = layout.to_dict()
+                meta_path.parent.mkdir(parents=True, exist_ok=True)
+                meta_path.write_text(json.dumps(m, ensure_ascii=False, indent=2), "utf-8")
+                self.db.update_clip(r["id"], status="rendered" if has_title else r["status"],
                                     file_path=str(out), error=None)
                 done.append(r["id"])
             except Exception as e:
@@ -264,7 +289,15 @@ class Pipeline:
                     clip["language"],
                 )
             except QuotaExceeded as e:
-                log.error("Квота YouTube API исчерпана (%s) — продолжим в следующий запуск", e)
+                if str(e) == "uploadLimitExceeded":
+                    # это не квота API, а суточный лимит загрузок самого канала (у новых каналов он низкий)
+                    log.error("YouTube: достигнут лимит загрузок канала (uploadLimitExceeded) — остальное завтра")
+                    from shorts_slop.notify import toast
+                    toast("Chat Was Right: лимит загрузок канала",
+                          "YouTube ограничил число загрузок в сутки. Подтверди канал по телефону: "
+                          "youtube.com/verify — лимиты станут выше. Клипы в очереди уйдут завтра")
+                else:
+                    log.error("Квота YouTube API исчерпана (%s) — продолжим в следующий запуск", e)
                 break
             except Exception as e:
                 log.exception("Загрузка клипа #%d не удалась", clip["id"])

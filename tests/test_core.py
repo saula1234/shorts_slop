@@ -171,6 +171,21 @@ def test_static_face_wins_over_moving():
     assert presence == 1.0 and abs(face[0] + face[2] / 2 - 150) < 2
 
 
+def test_centered_face_is_scene_not_overlay(monkeypatch):
+    import shorts_slop.layout as lay
+
+    s = Settings.from_env()
+    s.layout = "auto"
+    # лицо 153x224 в центре кадра (видеозвонок с Обамой) — сцена → facecrop, а не stack
+    frames = [[(886.0, 405.0, 153.0, 224.0, 0.9)] for _ in range(12)]
+    monkeypatch.setattr(lay, "_sample_faces", lambda *a, **k: (frames, 1920, 1080))
+    assert lay.choose_layout(s, Path("x.mp4"), 0, 30).mode == "facecrop"
+    # маленькое лицо в углу — вебка-оверлей → stack
+    frames = [[(150.0, 560.0, 60.0, 80.0, 0.9)] for _ in range(12)]
+    monkeypatch.setattr(lay, "_sample_faces", lambda *a, **k: (frames, 1920, 1080))
+    assert lay.choose_layout(s, Path("x.mp4"), 0, 30).mode == "stack"
+
+
 def test_no_static_face():
     frames = [[(100.0 + 150 * i, 500.0, 80.0, 100.0, 0.9)] for i in range(10)]
     face, _ = _best_static_face(frames, 1920, 1080)
