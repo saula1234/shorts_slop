@@ -13,9 +13,11 @@ from shorts_slop.config import Settings
 
 log = logging.getLogger(__name__)
 
+ANALYTICS_SCOPE = "https://www.googleapis.com/auth/yt-analytics.readonly"
 SCOPES = [
     "https://www.googleapis.com/auth/youtube.upload",
     "https://www.googleapis.com/auth/youtube.readonly",
+    ANALYTICS_SCOPE,  # досматриваемость для `shorts stats`; у старых токенов его нет — нужен `shorts auth`
 ]
 RETRIABLE_STATUS = {500, 502, 503, 504}
 QUOTA_REASONS = {"quotaExceeded", "uploadLimitExceeded", "dailyLimitExceeded", "rateLimitExceeded"}
@@ -33,7 +35,9 @@ def get_credentials(settings: Settings, interactive: bool = False):
     token_path = settings.youtube_token
     creds = None
     if token_path.exists():
-        creds = Credentials.from_authorized_user_file(str(token_path), SCOPES)
+        # без явных scopes: берём те, что реально выданы при входе. Иначе обновление токена,
+        # выданного до добавления нового разрешения, могло бы упасть на invalid_scope.
+        creds = Credentials.from_authorized_user_file(str(token_path))
     if creds and creds.valid:
         return creds
     if creds and creds.expired and creds.refresh_token:
@@ -90,6 +94,16 @@ def _youtube(creds):
     from googleapiclient.discovery import build
 
     return build("youtube", "v3", credentials=creds, cache_discovery=False)
+
+
+def has_scope(creds, scope: str) -> bool:
+    return scope in (getattr(creds, "scopes", None) or [])
+
+
+def analytics_client(creds):
+    from googleapiclient.discovery import build
+
+    return build("youtubeAnalytics", "v2", credentials=creds, cache_discovery=False)
 
 
 def channel_title(creds) -> str:

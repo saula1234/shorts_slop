@@ -131,37 +131,48 @@ def list_clips(status: Optional[str] = typer.Option(None, "--status", "-s",
 @app.command()
 def stats(sort: str = typer.Option("views", "--sort", "-s", help="views | date | likes")) -> None:
     """Просмотры, лайки и статус загруженных шортсов + сводка по стримерам."""
-    from shorts_slop.stats import by_streamer, fetch, save_snapshot
+    from shorts_slop.stats import by_streamer, fetch, fetch_analytics, save_snapshot
 
     p = _pipeline()
     items = fetch(p.s, p.db)
     if not items:
         console.print("Загруженных роликов пока нет")
         return
+    analytics_note = fetch_analytics(p.s, items)
     key = {"views": lambda s: s.views, "likes": lambda s: s.likes,
            "date": lambda s: s.published.timestamp() if s.published else 0}.get(sort, lambda s: s.views)
     items.sort(key=key, reverse=True)
 
+    def opt(v, fmt):
+        return "-" if v is None else format(v, fmt)
+
     t = Table(title="Шортсы на канале")
-    for col in ("#", "стример", "статус", "просм.", "лайки", "комм.", "сек", "название"):
-        t.add_column(col, justify="right" if col in ("просм.", "лайки", "комм.", "сек") else "left")
+    numeric = ("просм.", "досм.%", "ср.сек", "вовл.", "лайки", "репост", "подп.", "сек")
+    for col in ("#", "стример", "статус", *numeric, "название"):
+        t.add_column(col, justify="right" if col in numeric else "left")
     for s in items:
         state = s.state + (" [red]18+[/red]" if s.age_restricted else "")
         if s.state == "public":
             state = "[green]public[/green]" + (" [red]18+[/red]" if s.age_restricted else "")
-        t.add_row(str(s.clip_id), s.streamer[:16], state, f"{s.views:,}", f"{s.likes:,}", str(s.comments),
-                  f"{s.duration:.0f}", s.title[:48])
+        t.add_row(str(s.clip_id), s.streamer[:16], state, f"{s.views:,}", opt(s.avg_view_pct, ".0f"),
+                  opt(s.avg_view_sec, ".0f"), opt(s.engaged, ","), f"{s.likes:,}", opt(s.shares, "d"),
+                  opt(s.subs, "d"), f"{s.duration:.0f}", s.title[:40])
     console.print(t)
+    console.print("[dim]досм.% — средний процент просмотра ролика (>100% = пересматривают); "
+                  "вовл. — вовлечённые просмотры. Показы в ленте Shorts и доля «пролистали» в API нет — "
+                  "YouTube Studio → Аналитика → Контент → Shorts[/dim]")
+    if analytics_note:
+        console.print(f"[yellow]Аналитика: {analytics_note}[/yellow]")
 
     live = [s for s in items if s.is_live]
     summary = by_streamer(items)
     if summary:
         t2 = Table(title="По стримерам (только вышедшие ролики)")
-        for col in ("стример", "роликов", "медиана просм.", "лучший", "всего просм.", "лайки"):
+        for col in ("стример", "роликов", "медиана просм.", "лучший", "всего просм.", "ср. досм.%", "лайки"):
             t2.add_column(col, justify="left" if col == "стример" else "right")
         for r in summary:
             t2.add_row(r["streamer"], str(r["clips"]), f"{r['median']:,}", f"{r['best']:,}",
-                       f"{r['total']:,}", f"{r['likes']:,}")
+                       f"{r['total']:,}", opt(r["avg_pct"], ".0f"), f"{r['likes']:,}")
         console.print(t2)
     scheduled = sum(1 for s in items if s.state.startswith("scheduled"))
     restricted = sum(1 for s in items if s.age_restricted)
