@@ -270,7 +270,9 @@ class Pipeline:
     def upload_pending(self, limit: int | None = None) -> list[str]:
         from shorts_slop.uploader import QuotaExceeded, get_credentials, upload_video
 
-        pending = self.db.clips(status="rendered")[: limit or self.s.uploads_per_run]
+        # по очереди (старые первыми): при сортировке по оценке свежие клипы каждый день оказывались выше,
+        # и хвост очереди мог не уйти никогда. Отбор по качеству уже сделан при нарезке.
+        pending = sorted(self.db.clips(status="rendered"), key=lambda r: r["id"])[: limit or self.s.uploads_per_run]
         if not pending:
             log.info("Нет клипов для загрузки")
             return []
