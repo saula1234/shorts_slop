@@ -41,7 +41,7 @@ def auth() -> None:
     from shorts_slop.uploader import channel_title, get_credentials
 
     s = Settings.from_env()
-    creds = get_credentials(s, interactive=True)
+    creds = get_credentials(s, interactive=True, force=True)
     console.print(f"[green]OK[/green], канал: [bold]{channel_title(creds)}[/bold]")
     _print_token_left(s)
 

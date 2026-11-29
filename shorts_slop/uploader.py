@@ -27,14 +27,16 @@ class QuotaExceeded(RuntimeError):
     pass
 
 
-def get_credentials(settings: Settings, interactive: bool = False):
+def get_credentials(settings: Settings, interactive: bool = False, force: bool = False):
+    """force=True (команда `shorts auth`) — всегда новый вход в браузере: иначе при живом токене
+    новые разрешения (например, аналитика) не запросить, а срок жизни токена не продлить."""
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
     from google_auth_oauthlib.flow import InstalledAppFlow
 
     token_path = settings.youtube_token
     creds = None
-    if token_path.exists():
+    if token_path.exists() and not force:
         # без явных scopes: берём те, что реально выданы при входе. Иначе обновление токена,
         # выданного до добавления нового разрешения, могло бы упасть на invalid_scope.
         creds = Credentials.from_authorized_user_file(str(token_path))
