@@ -54,6 +54,7 @@ class Settings:
     max_source_hours: float
     auto_max_age_days: float
     auto_videos_per_run: int
+    auto_paused: bool
 
     clips_per_video: int
     clip_min_sec: float
@@ -127,6 +128,7 @@ class Settings:
             max_source_hours=_float("MAX_SOURCE_HOURS", 16),
             auto_max_age_days=_float("AUTO_MAX_AGE_DAYS", 14),
             auto_videos_per_run=_int("AUTO_VIDEOS_PER_RUN", 2),
+            auto_paused=_bool("AUTO_PAUSED", False),
             clips_per_video=_int("CLIPS_PER_VIDEO", 5),
             clip_min_sec=_float("CLIP_MIN_SEC", 15),
             clip_max_sec=_float("CLIP_MAX_SEC", 45),

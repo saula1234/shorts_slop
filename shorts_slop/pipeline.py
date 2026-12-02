@@ -320,6 +320,10 @@ class Pipeline:
         from shorts_slop.notify import toast
         from shorts_slop.uploader import token_hours_left
 
+        if self.s.auto_paused:
+            log.info("AUTO_PAUSED=true — автопрогон на паузе: ничего не скачиваю и не загружаю")
+            return {"videos": 0, "clips": 0, "uploaded": 0}
+
         left = token_hours_left(self.s)
         if left is not None and left < 30:
             # прогон раз в сутки: если до отзыва < 30 ч, завтрашний прогон уже не загрузит
