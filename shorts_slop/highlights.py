@@ -23,7 +23,10 @@ log = logging.getLogger(__name__)
 
 SENT_END = (".", "!", "?", "…")
 PAD_START, PAD_END = 0.25, 0.35
-MAX_RANK_POOL = 40  # сколько кандидатов максимум отдаём в сравнительное ранжирование
+# сколько кандидатов максимум отдаём в сравнительное ранжирование. На 7-часовом эфире 40 кандидатов
+# с рассуждениями не влезали в ответ (обрезка → 3 повтора → лишние деньги); 25 хватает с запасом
+MAX_RANK_POOL = 25
+RANK_MAX_TOKENS = 24000
 
 SYSTEM_PROMPT = """You are a senior short-form video editor running a top YouTube Shorts clip channel.
 You receive a timestamped transcript fragment of a long livestream or podcast and pick moments
@@ -275,6 +278,7 @@ Set "post": false for clips you would not publish at all.
 "audio" is how loud/intense the clip is compared to the rest of the stream (percentile).
 "sound events" are screaming/laughter/cheering detected in the audio by YouTube captioning.
 
+Keep each verdict under 15 words.
 Respond with json only, in this format (include every id exactly once, best first):
 {"ranking": [{"id": 3, "score": 87, "post": true, "verdict": "one short sentence"}]}"""
 
@@ -292,7 +296,7 @@ def rank_candidates(llm: LLM, cands: list[Candidate], lines: list[dict], meta: d
             f"Hook: {c.hook}\nJunior editor's note: {c.reason}\nTranscript: {text[:1500]}"
         )
     user = _context_header(meta) + "\n\nCandidates:\n\n" + "\n\n".join(blocks)
-    data = llm.json(RANK_PROMPT, user, temperature=0.3)
+    data = llm.json(RANK_PROMPT, user, temperature=0.3, max_tokens=RANK_MAX_TOKENS)
     seen = set()
     for item in data.get("ranking") or []:
         try:

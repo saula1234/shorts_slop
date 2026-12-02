@@ -148,6 +148,10 @@ class DB:
                         (channel_id, since_ts))
         return int(row[0]) if row else 0
 
-    def last_publish_at(self) -> str | None:
-        row = self._one("SELECT MAX(publish_at) FROM clips WHERE status='uploaded' AND publish_at IS NOT NULL")
+    def last_publish_at(self, channel_id: str | None = None) -> str | None:
+        if channel_id:
+            row = self._one("SELECT MAX(publish_at) FROM clips WHERE status='uploaded' AND publish_at IS NOT NULL "
+                            "AND channel_id=?", (channel_id,))
+        else:
+            row = self._one("SELECT MAX(publish_at) FROM clips WHERE status='uploaded' AND publish_at IS NOT NULL")
         return row[0] if row else None

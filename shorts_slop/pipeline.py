@@ -260,11 +260,11 @@ class Pipeline:
 
     # ---------- загрузка ----------
 
-    def _next_slot(self) -> datetime | None:
+    def _next_slot(self, channel_id: str | None = None) -> datetime | None:
         if self.s.publish_interval_hours <= 0:
             return None
         base = datetime.now(timezone.utc) + timedelta(minutes=15)
-        last = self.db.last_publish_at()
+        last = self.db.last_publish_at(channel_id)  # расписание у каждого канала своё
         if last:
             nxt = datetime.fromisoformat(last) + timedelta(hours=self.s.publish_interval_hours)
             return max(base, nxt)
@@ -308,7 +308,7 @@ class Pipeline:
             if not path.exists():
                 self.db.update_clip(clip["id"], status="failed", error="file missing")
                 continue
-            slot = self._next_slot()
+            slot = self._next_slot(channel_id)
             try:
                 vid = upload_video(
                     creds, path, clip["title"], clip["description"], json.loads(clip["tags"] or "[]"),
