@@ -21,9 +21,12 @@ Rules:
 - tags: 8-15 search phrases: streamer/guest names, game or show name, topic, type of moment, generic clip terms.
 - hashtags: 3-5 hashtags without spaces, most relevant first.
 - no profanity, slurs or sexual words anywhere (not even censored like "f*ck") — they trigger age restriction.
+- hook_text: 2-6 words shown big on screen during the first seconds. It sets up the moment and creates
+  curiosity WITHOUT spoiling the payoff (e.g. "HE TRUSTED CHAT...", "WAIT FOR THE ENDING", "SHE HAD NO IDEA").
+  Different from the title. Plain words, no emojis, no hashtags.
 
 Respond with json only, in this format:
-{{"title": "...", "description": "...", "tags": ["...", "..."], "hashtags": ["#...", "#..."]}}"""
+{{"title": "...", "description": "...", "tags": ["...", "..."], "hashtags": ["#...", "#..."], "hook_text": "..."}}"""
 
 BAD_CHARS = re.compile(r"[<>]")
 
@@ -86,4 +89,6 @@ def build_metadata(llm: LLM, cand: Candidate, text: str, meta: dict, lang: str) 
     credit_label = "Источник" if lang.startswith(("ru", "uk")) else "Source"
     credit = f"{credit_label}: {channel} — {meta.get('webpage_url', '')}".strip(" —")
     description = f"{desc}\n\n{credit}\n\n{' '.join(hashtags)}".strip()
-    return {"title": title, "description": BAD_CHARS.sub("", description), "tags": tags, "hashtags": hashtags}
+    hook_text = _clean(re.sub(r"[#\U0001F000-\U0001FFFF]", "", str(data.get("hook_text") or "")), 40).upper()
+    return {"title": title, "description": BAD_CHARS.sub("", description), "tags": tags, "hashtags": hashtags,
+            "hook_text": hook_text}

@@ -6,3 +6,4 @@ data/
 client_secret*.json
 token.json
 sources.yaml
+token_*.json

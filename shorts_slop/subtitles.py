@@ -61,7 +61,11 @@ def _display(word: str, upper: bool, censor: bool = True) -> str:
     return _esc(word.upper() if upper else word)
 
 
-def build_ass(transcript: dict, start: float, end: float, settings: Settings, margin_v: int | None = None) -> str:
+HOOK_SECONDS = 3.5
+
+
+def build_ass(transcript: dict, start: float, end: float, settings: Settings, margin_v: int | None = None,
+              hook_text: str | None = None) -> str:
     hl = rgb_to_ass(settings.subtitle_highlight)
     margin_v = settings.subtitle_margin_v if margin_v is None else margin_v
     header = f"""[Script Info]
@@ -74,6 +78,7 @@ ScaledBorderAndShadow: yes
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Default,{settings.subtitle_font},{settings.subtitle_size},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,3,2,70,70,{margin_v},1
+Style: Hook,{settings.subtitle_font},64,&H00000000,&H000000FF,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,0,0,3,16,0,8,90,90,140,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -97,12 +102,17 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             events.append(
                 f"Dialogue: 0,{_ass_time(ws - start)},{_ass_time(we - start)},Default,,0,0,0,,{' '.join(parts)}"
             )
+    if hook_text:
+        # текст-хук крупно сверху в первые секунды: чёрный текст на белой плашке (BorderStyle 3)
+        words = [mask(w) if settings.censor_profanity and is_profane(w) else w for w in hook_text.split()]
+        events.insert(0, f"Dialogue: 1,{_ass_time(0)},{_ass_time(min(HOOK_SECONDS, end - start))},Hook,,0,0,0,,"
+                         f"{{\\fad(150,250)}}{_esc(' '.join(words).upper())}")
     return header + "\n".join(events) + "\n"
 
 
 def write_ass(transcript: dict, start: float, end: float, path: Path, settings: Settings,
-              margin_v: int | None = None) -> Path:
+              margin_v: int | None = None, hook_text: str | None = None) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     # utf-8-sig: libass корректно читает BOM, а кириллица точно не поломается
-    path.write_text(build_ass(transcript, start, end, settings, margin_v), encoding="utf-8-sig")
+    path.write_text(build_ass(transcript, start, end, settings, margin_v, hook_text), encoding="utf-8-sig")
     return path

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import shutil
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -207,12 +208,13 @@ class Pipeline:
                     md = build_metadata(self.llm, cand, clip_text(build_lines(transcript), r["start"], r["end"]),
                                         info, lang)
                     self.db.update_clip(r["id"], title=md["title"], description=md["description"],
-                                        tags=json.dumps(md["tags"], ensure_ascii=False))
+                                        tags=json.dumps(md["tags"], ensure_ascii=False), hook_text=md.get("hook_text"))
                     m = {**m, **md, "source": info.get("webpage_url")}
                     has_title = True
                 layout = choose_layout(self.s, src, r["start"] - offset, r["end"] - offset)
                 ass = write_ass(transcript, r["start"], r["end"], clip_dir / "subs.ass", self.s,
-                                margin_v=subtitle_margin(self.s, layout))
+                                margin_v=subtitle_margin(self.s, layout),
+                                hook_text=m.get("hook_text") or r["hook_text"])
                 out = render_clip(self.s, src, r["start"] - offset, r["end"] - offset, ass,
                                   clip_dir / "short.mp4", layout, mute=self._mute(transcript, r["start"], r["end"]))
                 m["layout"] = layout.to_dict()
@@ -239,7 +241,7 @@ class Pipeline:
             layout = choose_layout(self.s, src, c.start - offset, c.end - offset)
             # субтитры считаются от абсолютного времени транскрипта — смещение куска на них не влияет
             ass = write_ass(a["transcript"], c.start, c.end, clip_dir / "subs.ass", self.s,
-                            margin_v=subtitle_margin(self.s, layout))
+                            margin_v=subtitle_margin(self.s, layout), hook_text=md.get("hook_text"))
             out = render_clip(self.s, src, c.start - offset, c.end - offset, ass, clip_dir / "short.mp4", layout,
                               mute=self._mute(a["transcript"], c.start, c.end))
             (clip_dir / "meta.json").write_text(
@@ -247,7 +249,8 @@ class Pipeline:
                             "source": a["meta"].get("webpage_url"), "source_file": str(src),
                             "source_offset": offset}, ensure_ascii=False, indent=2), "utf-8")
             self.db.update_clip(cid, status="rendered", file_path=str(out), title=md["title"],
-                                description=md["description"], tags=json.dumps(md["tags"], ensure_ascii=False))
+                                description=md["description"], tags=json.dumps(md["tags"], ensure_ascii=False),
+                                hook_text=md.get("hook_text"))
             log.info("Клип #%d готов: «%s» -> %s", cid, md["title"], out)
             return cid
         except Exception as e:
@@ -267,16 +270,38 @@ class Pipeline:
             return max(base, nxt)
         return base
 
-    def upload_pending(self, limit: int | None = None) -> list[str]:
-        from shorts_slop.uploader import QuotaExceeded, get_credentials, upload_video
+    def daily_upload_limit(self) -> int:
+        """Сколько роликов в сутки можно грузить. С CHANNEL_START_DATE — разгон нового канала:
+        неделя 1 — 1/день, неделя 2 — 2/день, дальше UPLOADS_PER_RUN. Резкий старт с десятков
+        перезаливов в день, похоже, и «уронил» первый канал."""
+        if not self.s.channel_start_date:
+            return self.s.uploads_per_run
+        start = datetime.strptime(self.s.channel_start_date, "%Y-%m-%d").date()
+        age = (datetime.now().date() - start).days
+        if age < 7:
+            return min(1, self.s.uploads_per_run)
+        if age < 14:
+            return min(2, self.s.uploads_per_run)
+        return self.s.uploads_per_run
 
+    def upload_pending(self, limit: int | None = None) -> list[str]:
+        from shorts_slop.uploader import QuotaExceeded, get_credentials, my_channel_id, upload_video
+
+        creds = get_credentials(self.s)
+        channel_id = my_channel_id(creds)
+        if limit is None:
+            # лимит — за скользящие сутки для текущего канала, чтобы ручной повторный запуск его не обходил
+            done_today = self.db.uploads_since(channel_id, time.time() - 24 * 3600)
+            limit = max(0, self.daily_upload_limit() - done_today)
+            if limit == 0:
+                log.info("Дневной лимит загрузок исчерпан (%d за сутки) — остальное завтра", done_today)
+                return []
         # по очереди (старые первыми): при сортировке по оценке свежие клипы каждый день оказывались выше,
         # и хвост очереди мог не уйти никогда. Отбор по качеству уже сделан при нарезке.
-        pending = sorted(self.db.clips(status="rendered"), key=lambda r: r["id"])[: limit or self.s.uploads_per_run]
+        pending = sorted(self.db.clips(status="rendered"), key=lambda r: r["id"])[:limit]
         if not pending:
             log.info("Нет клипов для загрузки")
             return []
-        creds = get_credentials(self.s)
         uploaded = []
         for clip in pending:
             path = Path(clip["file_path"] or "")
@@ -295,7 +320,7 @@ class Pipeline:
                     # это не квота API, а суточный лимит загрузок самого канала (у новых каналов он низкий)
                     log.error("YouTube: достигнут лимит загрузок канала (uploadLimitExceeded) — остальное завтра")
                     from shorts_slop.notify import toast
-                    toast("Chat Was Right: лимит загрузок канала",
+                    toast("YouTube: лимит загрузок канала",
                           "YouTube ограничил число загрузок в сутки. Подтверди канал по телефону: "
                           "youtube.com/verify — лимиты станут выше. Клипы в очереди уйдут завтра")
                 else:
@@ -306,7 +331,8 @@ class Pipeline:
                 self.db.update_clip(clip["id"], error=str(e)[:2000])  # остаётся rendered -> повторим позже
                 continue
             self.db.update_clip(clip["id"], status="uploaded", youtube_id=vid, error=None,
-                                publish_at=slot.isoformat() if slot else datetime.now(timezone.utc).isoformat())
+                                publish_at=slot.isoformat() if slot else datetime.now(timezone.utc).isoformat(),
+                                channel_id=channel_id, uploaded_at=time.time())
             when = f", публикация {slot:%Y-%m-%d %H:%M} UTC" if slot else ""
             log.info("Загружено #%d: https://youtube.com/shorts/%s%s", clip["id"], vid, when)
             uploaded.append(vid)
@@ -327,15 +353,23 @@ class Pipeline:
         left = token_hours_left(self.s)
         if left is not None and left < 30:
             # прогон раз в сутки: если до отзыва < 30 ч, завтрашний прогон уже не загрузит
-            toast("Chat Was Right: обнови токен YouTube",
-                  f"Токен истекает через ~{max(left, 0):.0f} ч. Запусти: .venv\\Scripts\\shorts.exe auth "
-                  "и выбери канал Chat Was Right")
+            toast("YouTube: обнови токен",
+                  f"Токен истекает через ~{max(left, 0):.0f} ч. Запусти: ./.venv/Scripts/shorts.exe auth "
+                  "и выбери свой канал")
 
         target = videos or self.s.auto_videos_per_run
-        log.info("Ищу видео в источниках из %s...", sources_file)
-        picks = discover(self.s, self.db, sources_file)
-        if not picks:
-            log.info("Новых подходящих видео нет")
+        backlog = len(self.db.clips(status="rendered"))
+        if upload and backlog >= self.daily_upload_limit() * 2:
+            # при разгоне грузим мало — не копим очередь, иначе клипы устаревают, пока ждут
+            log.info("В очереди уже %d клипов (лимит %d/день) — новые видео сегодня не нарезаю",
+                     backlog, self.daily_upload_limit())
+            target = 0
+        picks = []
+        if target > 0:
+            log.info("Ищу видео в источниках из %s...", sources_file)
+            picks = discover(self.s, self.db, sources_file)
+            if not picks:
+                log.info("Новых подходящих видео нет")
         done = clips = 0
         for p in picks:
             if done >= target:

@@ -55,6 +55,7 @@ class Settings:
     auto_max_age_days: float
     auto_videos_per_run: int
     auto_paused: bool
+    channel_start_date: str
 
     clips_per_video: int
     clip_min_sec: float
@@ -129,6 +130,9 @@ class Settings:
             auto_max_age_days=_float("AUTO_MAX_AGE_DAYS", 14),
             auto_videos_per_run=_int("AUTO_VIDEOS_PER_RUN", 2),
             auto_paused=_bool("AUTO_PAUSED", False),
+            # разгон нового канала: 1 ролик/день первую неделю, 2 — вторую, дальше UPLOADS_PER_RUN.
+            # Пусто — без разгона. Формат YYYY-MM-DD.
+            channel_start_date=_get("CHANNEL_START_DATE"),
             clips_per_video=_int("CLIPS_PER_VIDEO", 5),
             clip_min_sec=_float("CLIP_MIN_SEC", 15),
             clip_max_sec=_float("CLIP_MAX_SEC", 45),

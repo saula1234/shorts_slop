@@ -141,6 +141,32 @@ def test_profanity_mask_and_mute():
     assert "F******" in build_ass(tr, 9.0, 12.0, s) and "FUCKING" not in build_ass(tr, 9.0, 12.0, s)
 
 
+def test_warmup_daily_limit():
+    from datetime import date, timedelta
+    from types import SimpleNamespace
+
+    from shorts_slop.pipeline import Pipeline
+
+    s = Settings.from_env()
+    s.uploads_per_run = 3
+    fake = SimpleNamespace(s=s)
+    for days, expected in ((0, 1), (6, 1), (7, 2), (13, 2), (14, 3), (40, 3)):
+        s.channel_start_date = (date.today() - timedelta(days=days)).isoformat()
+        assert Pipeline.daily_upload_limit(fake) == expected, days
+    s.channel_start_date = ""
+    assert Pipeline.daily_upload_limit(fake) == 3
+
+
+def test_hook_text_overlay():
+    s = Settings.from_env()
+    tr = _transcript(3)
+    ass = build_ass(tr, 0, 8, s, hook_text="he trusted chat...")
+    assert "Style: Hook," in ass
+    hook_line = next(l for l in ass.splitlines() if ",Hook," in l)
+    assert hook_line.startswith("Dialogue: 1,0:00:00.00,0:00:03.50,Hook") and "HE TRUSTED CHAT..." in hook_line
+    assert ",Hook," not in build_ass(tr, 0, 8, s)  # без хука — без события
+
+
 def test_filter_graph():
     s = Settings.from_env()
     fc = build_filter(s, "subs.ass")

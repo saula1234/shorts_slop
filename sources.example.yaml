@@ -1,35 +1,38 @@
 # Источники для `shorts auto` (и `shorts watch`). Скопируйте в sources.yaml.
 #
-# Тематика: англоязычные игровые / IRL-стримеры с яркими реакциями (под это заточены
-# раскладка «вебка сверху + игра снизу», метки SCREAMING/LAUGHTER и промпты).
-# YouTube-источники предпочтительнее Twitch: у них есть heatmap «самые пересматриваемые»
-# и автосубтитры со звуковыми событиями.
+# Стратегия (с 2026-12): англоязычные стримеры СРЕДНЕГО масштаба (игры / IRL), а не топ-5, которых
+# нарезают сотни каналов — меньше конкуренция за те же моменты и меньше похожести на «перезалив».
+# YouTube-источники удобнее (heatmap + автосубтитры), Twitch тоже работает (дольше качается звук).
 #
 # `shorts auto` берёт последние `lookback` записей каждого источника, оценивает популярность
 # относительно обычного уровня стримера и обрабатывает лучшие, чередуя источники по кругу.
 
 defaults:
   lookback: 5          # сколько последних видео источника рассматривать
-  max_clips: 3         # шортсов из одного видео
+  max_clips: 2         # шортсов из одного видео (при разгоне канала больше и не нужно)
   category_id: "20"    # 20 Gaming, 24 Entertainment
   # max_age_days: 14   # старше — не берём (по умолчанию AUTO_MAX_AGE_DAYS)
 
 sources:
-  - name: IShowSpeed
-    url: "https://www.youtube.com/@IShowSpeed/streams"
+  - name: extra emily            # IRL, ~20-35K просмотров на эфир
+    url: "https://www.youtube.com/@extraemily/streams"
+    category_id: "24"
 
-  - name: Kai Cenat Live         # смонтированные записи эфиров Kai Cenat
-    url: "https://www.youtube.com/@KaiCenatLive/videos"
-
-  - name: Jynxzi
-    url: "https://www.youtube.com/@Jynxzi/streams"
-
-  - name: Agent 00
+  - name: Agent 00               # AMP, IRL, ~100K
     url: "https://www.youtube.com/@Agent00/streams"
     category_id: "24"
 
-  - name: CaseOh                 # записи только на Twitch
-    url: "https://www.twitch.tv/caseoh_/videos?filter=archives&sort=time"
+  - name: Ludwig                 # вариети, ~300K
+    url: "https://www.youtube.com/@ludwig/streams"
 
-  - name: Lacy
-    url: "https://www.twitch.tv/lacy/videos?filter=archives&sort=time"
+  - name: Cinna                  # Twitch, ~150-400K
+    url: "https://www.twitch.tv/cinna/videos?filter=archives&sort=time"
+
+  - name: Fanum                  # Twitch, AMP, ~150-220K
+    url: "https://www.twitch.tv/fanum/videos?filter=archives&sort=time"
+
+  - name: Emiru                  # Twitch, вариети, ~500-800K
+    url: "https://www.twitch.tv/emiru/videos?filter=archives&sort=time"
+
+  - name: Stable Ronaldo         # Twitch, IRL/игры, ~1M
+    url: "https://www.twitch.tv/stableronaldo/videos?filter=archives&sort=time"

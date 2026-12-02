@@ -50,13 +50,17 @@ def _parse_dt(value: str | None) -> datetime | None:
 
 
 def fetch(settings: Settings, db: DB) -> list[ClipStats]:
-    from shorts_slop.uploader import _youtube, get_credentials
+    """Ролики текущего канала (того, под чьим токеном работаем)."""
+    from shorts_slop.uploader import _youtube, get_credentials, my_channel_id
 
+    creds = get_credentials(settings)
+    channel_id = my_channel_id(creds)
     with db.lock:
         rows = db.conn.execute(
             """SELECT c.id, c.youtube_id, c.title, c.category, c.start, c.end, c.publish_at, v.channel
                FROM clips c LEFT JOIN videos v ON v.id = c.video_id
-               WHERE c.status='uploaded' AND c.youtube_id IS NOT NULL ORDER BY c.id"""
+               WHERE c.status='uploaded' AND c.youtube_id IS NOT NULL AND c.channel_id=? ORDER BY c.id""",
+            (channel_id,),
         ).fetchall()
     if not rows:
         return []
@@ -66,7 +70,7 @@ def fetch(settings: Settings, db: DB) -> list[ClipStats]:
         published=_parse_dt(r["publish_at"]),
     ) for r in rows}
 
-    yt = _youtube(get_credentials(settings))
+    yt = _youtube(creds)
     ids = list(out)
     now = datetime.now(timezone.utc)
     for i in range(0, len(ids), 50):

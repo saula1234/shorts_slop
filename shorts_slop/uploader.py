@@ -108,6 +108,11 @@ def analytics_client(creds):
     return build("youtubeAnalytics", "v2", credentials=creds, cache_discovery=False)
 
 
+def my_channel_id(creds) -> str:
+    items = _youtube(creds).channels().list(part="id", mine=True).execute().get("items") or []
+    return items[0]["id"] if items else ""
+
+
 def channel_title(creds) -> str:
     resp = _youtube(creds).channels().list(part="snippet", mine=True).execute()
     items = resp.get("items") or []

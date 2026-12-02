@@ -53,7 +53,10 @@ CLIP_COLUMNS = {
     "start", "end", "score", "llm_score", "audio_score", "heat_score", "category", "hook",
     "reason", "title", "description", "tags", "language", "category_id", "file_path",
     "status", "youtube_id", "publish_at", "error",
+    "channel_id", "uploaded_at", "hook_text",
 }
+# колонки, добавленные после первой версии схемы: (имя, тип) — досоздаются в существующей базе
+MIGRATIONS = [("channel_id", "TEXT"), ("uploaded_at", "REAL"), ("hook_text", "TEXT")]
 
 
 class DB:
@@ -64,6 +67,11 @@ class DB:
         # одно соединение на процесс; discovery читает базу из нескольких потоков — всё под блокировкой
         self.lock = threading.RLock()
         self.conn.executescript(SCHEMA)
+        have = {r[1] for r in self.conn.execute("PRAGMA table_info(clips)").fetchall()}
+        with self.conn:
+            for name, typ in MIGRATIONS:
+                if name not in have:
+                    self.conn.execute(f"ALTER TABLE clips ADD COLUMN {name} {typ}")
 
     # ---- videos ----
     def upsert_video(self, key: str, url: str, info: dict[str, Any]) -> None:
@@ -134,6 +142,11 @@ class DB:
     def delete_unpublished_clips(self, video_id: str) -> None:
         with self.lock, self.conn:
             self.conn.execute("DELETE FROM clips WHERE video_id=? AND status != 'uploaded'", (video_id,))
+
+    def uploads_since(self, channel_id: str, since_ts: float) -> int:
+        row = self._one("SELECT COUNT(*) FROM clips WHERE status='uploaded' AND channel_id=? AND uploaded_at>=?",
+                        (channel_id, since_ts))
+        return int(row[0]) if row else 0
 
     def last_publish_at(self) -> str | None:
         row = self._one("SELECT MAX(publish_at) FROM clips WHERE status='uploaded' AND publish_at IS NOT NULL")
