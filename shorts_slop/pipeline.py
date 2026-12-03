@@ -290,8 +290,10 @@ class Pipeline:
         creds = get_credentials(self.s)
         channel_id = my_channel_id(creds)
         if limit is None:
-            # лимит — за скользящие сутки для текущего канала, чтобы ручной повторный запуск его не обходил
-            done_today = self.db.uploads_since(channel_id, time.time() - 24 * 3600)
+            # лимит — за календарные сутки (локальная полночь) для текущего канала. Скользящие 24 ч не подходят:
+            # ежедневный запуск стартует в разное время (ждёт свободную видеокарту) и «съедал» день целиком
+            midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+            done_today = self.db.uploads_since(channel_id, midnight)
             limit = max(0, self.daily_upload_limit() - done_today)
             if limit == 0:
                 log.info("Дневной лимит загрузок исчерпан (%d за сутки) — остальное завтра", done_today)
