@@ -1,4 +1,4 @@
-"""CLI: python -m chess_slop <games|script|stills|render|all|auth|upload|thumb> [папка эпизода] [опции]
+"""CLI: python -m chess_slop <games|script|stills|render|all|auth|upload|thumb|shorts|shorts-upload> [папка эпизода] [опции]
 
 Шаги кешируются в папке эпизода: episode.json → script.json → tts/ → video.mp4.
 """
@@ -12,15 +12,30 @@ from pathlib import Path
 
 def main() -> None:
     ap = argparse.ArgumentParser(prog="chess_slop")
-    ap.add_argument("step", choices=["games", "script", "stills", "render", "all", "auth", "upload", "thumb"])
+    ap.add_argument("step", choices=["games", "script", "stills", "render", "all", "auth", "upload", "thumb",
+                                       "shorts", "shorts-upload"])
     ap.add_argument("dir", type=Path, nargs="?", default=Path("data/chess/ep1"))
     ap.add_argument("--games", type=int, default=24, help="партий на раунд при отборе")
     ap.add_argument("--from", dest="t0", type=float, default=0.0, help="рендер с секунды")
     ap.add_argument("--to", dest="t1", type=float, default=None, help="рендер до секунды")
     ap.add_argument("--at", type=str, default="", help="секунды для stills через запятую")
     ap.add_argument("--force", action="store_true", help="пересчитать шаг, даже если есть кеш")
+    ap.add_argument("--n", type=int, default=1, help="shorts-upload: сколько загрузить за запуск")
+    ap.add_argument("--only", type=str, default=None, help="shorts: перерендерить один ролик (s01…)")
     a = ap.parse_args()
     d: Path = a.dir
+    if a.step in ("shorts", "shorts-upload"):
+        from chess_slop import shorts as sh
+        out = d / "shorts"
+        if a.step == "shorts-upload":
+            sh.upload_next(out, a.n)
+            return
+        if a.force or not (out / "clips.json").exists():
+            sh.harvest(out)
+        if a.force or not any("copy" in c for c in json.loads((out / "clips.json").read_text("utf-8"))):
+            sh.write_copy(out)
+        sh.render_all(out, a.only)
+        return
     if a.step in ("auth", "upload", "thumb"):
         from chess_slop import upload as up
         if a.step == "auth":
