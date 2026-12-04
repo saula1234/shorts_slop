@@ -1,0 +1,57 @@
+"""CLI: python -m chess_slop <games|script|stills|render|all> <папка эпизода> [опции]
+
+Шаги кешируются в папке эпизода: episode.json → script.json → tts/ → video.mp4.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(prog="chess_slop")
+    ap.add_argument("step", choices=["games", "script", "stills", "render", "all"])
+    ap.add_argument("dir", type=Path)
+    ap.add_argument("--games", type=int, default=24, help="партий на раунд при отборе")
+    ap.add_argument("--from", dest="t0", type=float, default=0.0, help="рендер с секунды")
+    ap.add_argument("--to", dest="t1", type=float, default=None, help="рендер до секунды")
+    ap.add_argument("--at", type=str, default="", help="секунды для stills через запятую")
+    ap.add_argument("--force", action="store_true", help="пересчитать шаг, даже если есть кеш")
+    a = ap.parse_args()
+    d: Path = a.dir
+    d.mkdir(parents=True, exist_ok=True)
+
+    ep_path, sc_path = d / "episode.json", d / "script.json"
+    if a.step in ("games", "all") and (a.force or not ep_path.exists()):
+        from chess_slop.episode import build
+        build(d, n_games=a.games)
+    if a.step == "games":
+        return
+    ep = json.loads(ep_path.read_text("utf-8"))
+
+    if a.step in ("script", "all") and (a.force or not sc_path.exists()):
+        from chess_slop.script import write_script
+        write_script(ep, d)
+    if a.step == "script":
+        print(sc_path.read_text("utf-8"))
+        return
+    script = json.loads(sc_path.read_text("utf-8"))
+
+    from chess_slop.render import Renderer
+    r = Renderer(ep, script, d)
+    words = sum(len(ln.words) for ln in r.lines)
+    print(f"Таймлайн: {r.total / 60:.1f} мин, {len(r.segs)} сегментов, {len(r.lines)} реплик, {words} слов")
+    if a.step == "stills":
+        times = [float(x) for x in a.at.split(",") if x] or [1, 8, r.segs[2].start + 1]
+        for p in r.stills(times, d / "stills"):
+            print(p)
+        return
+    suffix = "" if a.t0 == 0 and a.t1 is None else f"_{a.t0:.0f}-{a.t1 or r.total:.0f}"
+    out = r.render(d / f"video{suffix}.mp4", a.t0, a.t1)
+    print(f"Готово: {out}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

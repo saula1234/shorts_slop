@@ -1,0 +1,89 @@
+"""Спрайты: фигуры (глифы Segoe UI Symbol) и инопланетянин (рисуем сами)."""
+from __future__ import annotations
+
+import math
+from functools import lru_cache
+
+import chess
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+FONTS = "C:/Windows/Fonts/"
+GLYPH = {chess.KING: "\u265A", chess.QUEEN: "\u265B", chess.ROOK: "\u265C",
+         chess.BISHOP: "\u265D", chess.KNIGHT: "\u265E", chess.PAWN: "\u265F"}
+ALIEN_GREEN = (118, 236, 92)
+
+
+@lru_cache(maxsize=32)
+def font(name: str, size: int) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(FONTS + name, size)
+
+
+@lru_cache(maxsize=32)
+def piece(color: bool, ptype: int, size: int = 120) -> Image.Image:
+    """Фигура как RGBA size×size. Белые — светлая заливка с тёмной обводкой, чёрные — наоборот."""
+    k = 3  # рисуем крупнее и уменьшаем — ровнее края
+    S = size * k
+    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    f = font("seguisym.ttf", int(S * 0.80))
+    g = GLYPH[ptype]
+    fill, stroke = ((250, 248, 240), (25, 25, 25)) if color == chess.WHITE else ((32, 32, 36), (235, 235, 235))
+    l, t, r, b = d.textbbox((0, 0), g, font=f, stroke_width=4 * k)
+    x, y = (S - (r - l)) / 2 - l, (S - (b - t)) / 2 - t
+    # тень
+    sh = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).text((x + 4 * k, y + 5 * k), g, font=f, fill=(0, 0, 0, 110))
+    img.alpha_composite(sh.filter(ImageFilter.GaussianBlur(3 * k)))
+    d.text((x, y), g, font=f, fill=fill, stroke_width=(4 if color == chess.WHITE else 3) * k, stroke_fill=stroke)
+    return img.resize((size, size), Image.LANCZOS)
+
+
+def _egg(cx: float, cy: float, rx: float, ry: float, n: int = 120) -> list[tuple[float, float]]:
+    """Голова: широкий купол сверху, узкий подбородок снизу."""
+    pts = []
+    for i in range(n):
+        u = 2 * math.pi * i / n
+        y = -math.cos(u)
+        w = 0.74 - 0.27 * y
+        pts.append((cx + rx * math.sin(u) * w, cy + ry * y))
+    return pts
+
+
+def _eye(w: int, h: int, angle: float) -> Image.Image:
+    e = Image.new("RGBA", (w * 2, w * 2), (0, 0, 0, 0))
+    d = ImageDraw.Draw(e)
+    d.ellipse((w - w // 2, w - h // 2, w + w // 2, w + h // 2), fill=(10, 14, 12, 255))
+    d.ellipse((w - w // 5, w - h // 3, w - w // 5 + w // 6, w - h // 3 + w // 6), fill=(230, 255, 230, 230))
+    return e.rotate(angle, resample=Image.BICUBIC)
+
+
+@lru_cache(maxsize=8)
+def alien(size: int = 120, glow: bool = True) -> Image.Image:
+    k = 4
+    S = size * k
+    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    cx, cy, rx, ry = S / 2, S * 0.50, S * 0.40, S * 0.40
+    head = _egg(cx, cy, rx, ry)
+    if glow:
+        gl = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+        ImageDraw.Draw(gl).polygon(_egg(cx, cy, rx * 1.08, ry * 1.08), fill=ALIEN_GREEN + (170,))
+        img.alpha_composite(gl.filter(ImageFilter.GaussianBlur(7 * k)))
+    d = ImageDraw.Draw(img)
+    d.polygon(head, fill=ALIEN_GREEN, outline=(28, 80, 30))
+    d.line(head + [head[0]], fill=(28, 80, 30), width=3 * k, joint="curve")
+    # блик на макушке
+    d.ellipse((cx - rx * 0.35, cy - ry * 0.88, cx + rx * 0.05, cy - ry * 0.62), fill=(190, 255, 170, 200))
+    ew, eh = int(rx * 0.62), int(ry * 0.36)
+    for sgn in (-1, 1):
+        eye = _eye(ew, eh, -28 * sgn)
+        ex, ey = cx + sgn * rx * 0.36, cy + ry * 0.12
+        img.alpha_composite(eye, (int(ex - eye.width / 2), int(ey - eye.height / 2)))
+    d.arc((cx - rx * 0.12, cy + ry * 0.52, cx + rx * 0.12, cy + ry * 0.66), 20, 160, fill=(28, 80, 30), width=2 * k)
+    return img.resize((size, size), Image.LANCZOS)
+
+
+def sprite(color: bool, ptype: int, size: int = 120) -> Image.Image:
+    """Белый ферзь = инопланетянин."""
+    if color == chess.WHITE and ptype == chess.QUEEN:
+        return alien(size)
+    return piece(color, ptype, size)
