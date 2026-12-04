@@ -1,4 +1,4 @@
-"""CLI: python -m chess_slop <games|script|stills|render|all> <папка эпизода> [опции]
+"""CLI: python -m chess_slop <games|script|stills|render|all|auth|upload|thumb> [папка эпизода] [опции]
 
 Шаги кешируются в папке эпизода: episode.json → script.json → tts/ → video.mp4.
 """
@@ -12,8 +12,8 @@ from pathlib import Path
 
 def main() -> None:
     ap = argparse.ArgumentParser(prog="chess_slop")
-    ap.add_argument("step", choices=["games", "script", "stills", "render", "all"])
-    ap.add_argument("dir", type=Path)
+    ap.add_argument("step", choices=["games", "script", "stills", "render", "all", "auth", "upload", "thumb"])
+    ap.add_argument("dir", type=Path, nargs="?", default=Path("data/chess/ep1"))
     ap.add_argument("--games", type=int, default=24, help="партий на раунд при отборе")
     ap.add_argument("--from", dest="t0", type=float, default=0.0, help="рендер с секунды")
     ap.add_argument("--to", dest="t1", type=float, default=None, help="рендер до секунды")
@@ -21,6 +21,15 @@ def main() -> None:
     ap.add_argument("--force", action="store_true", help="пересчитать шаг, даже если есть кеш")
     a = ap.parse_args()
     d: Path = a.dir
+    if a.step in ("auth", "upload", "thumb"):
+        from chess_slop import upload as up
+        if a.step == "auth":
+            up.auth()
+        elif a.step == "upload":
+            up.upload(d)
+        else:
+            up.set_thumbnail(d)
+        return
     d.mkdir(parents=True, exist_ok=True)
 
     ep_path, sc_path = d / "episode.json", d / "script.json"
