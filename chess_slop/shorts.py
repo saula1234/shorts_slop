@@ -35,6 +35,10 @@ CAP_Y = PANEL_Y + 150
 MAX_PLIES = 18
 SLOTS_UTC = (17, 22)  # 12:00 и 17:00 в Нью-Йорке
 MIN_GAP = timedelta(hours=3)
+# призыв в конце: голосом + плашка вместо хука (вариант выбирается по id ролика)
+CTA_LINES = ["The full series, with every nerf, is on the channel.",
+             "Watch the full series on the channel.",
+             "Every round, every nerf: full video on the channel."]
 
 
 # ------------------------------------------------------------------ отбор отрезков
@@ -298,7 +302,9 @@ class ShortRenderer:
                   white_moves_before=wm, last_move=last, bombs=bombs)
         self.sounds.append((t, "win" if win else "lose"))
         out_end = say(cp["outro"], t + 0.35)
-        end.dur = max(1.8, out_end - t + 0.6)
+        self.cta_t = out_end + 0.15
+        cta_end = say(CTA_LINES[sum(map(ord, clip["id"])) % len(CTA_LINES)], self.cta_t)
+        end.dur = max(1.8, cta_end - t + 0.5)
         self.segs.append(end)
         self.total = t + end.dur
 
@@ -309,9 +315,19 @@ class ShortRenderer:
         crop = img.crop((BX - 14, BY - 14, BX + BOARD + 14, BY + BOARD + 14))
         return crop.resize((BOARD_PX, BOARD_PX), Image.BILINEAR)
 
-    def _top(self) -> Image.Image:
+    def _top(self, cta: bool = False) -> Image.Image:
         img = Image.new("RGB", (W, BOARD_Y), BG)
         d = ImageDraw.Draw(img)
+        if cta:
+            f1, f2 = font("impact.ttf", 92), font("impact.ttf", 108)
+            d.text((W / 2, 70), "WATCH THE FULL SERIES", font=f1, fill=(255, 255, 255), anchor="ma",
+                   stroke_width=5, stroke_fill=(0, 0, 0))
+            d.text((W / 2, 190), "ON THE CHANNEL", font=f2, fill=accent(), anchor="ma",
+                   stroke_width=5, stroke_fill=(0, 0, 0))
+            # стрелка вниз — к иконке канала внизу экрана в ленте Shorts
+            cx, y0 = W / 2, 330
+            d.polygon([(cx - 46, y0), (cx + 46, y0), (cx, y0 + 52)], fill=accent())
+            return img
         hook = self.c["copy"]["hook"].upper()
         size = 104
         while True:
@@ -420,7 +436,7 @@ class ShortRenderer:
         si = max(i for i, s in enumerate(self.segs) if s.start <= t)
         s = self.segs[si]
         img = Image.new("RGB", (W, H), BG)
-        img.paste(self._top(), (0, 0))
+        img.paste(self._top(t >= self.cta_t), (0, 0))
         img.paste(self._board(s, t - s.start), (BOARD_X, BOARD_Y))
         img.paste(self._bottom(panel_state(s, t - s.start, self.ep), self._cap(t)), (0, PANEL_Y))
         return img
@@ -439,6 +455,7 @@ class ShortRenderer:
         frame = Image.new("RGB", (W, H), BG)
         frame.paste(self._top(), (0, 0))
         si, bkey, pkey, buf = 0, None, None, b""
+        top_cta = False
         for n in range(int(self.total * FPS)):
             t = n / FPS
             while si + 1 < len(self.segs) and self.segs[si + 1].start <= t:
@@ -448,6 +465,9 @@ class ShortRenderer:
             k = (si, "static") if s.kind == "ply" and tl >= s.anim + 0.6 else (
                 (si, round(card_alpha(s, tl) * 24)) if s.kind != "ply" else None)
             changed = False
+            if not top_cta and t >= self.cta_t:
+                frame.paste(self._top(True), (0, 0))
+                top_cta, changed = True, True
             if k is None or k != bkey:
                 frame.paste(self._board(s, tl), (BOARD_X, BOARD_Y))
                 bkey, changed = k, True
