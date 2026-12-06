@@ -113,6 +113,66 @@ def bomb_pawn(size: int = 120) -> Image.Image:
     return img.resize((size, size), Image.LANCZOS)
 
 
+VILLAIN_PURPLE = (178, 102, 255)
+
+
+@lru_cache(maxsize=8)
+def villain(size: int = 120) -> Image.Image:
+    """Король-суперзлодей: тёмно-фиолетовый король с рожками, светящимися глазами и аурой."""
+    k = 3
+    S = size * k
+    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    f = font("seguisym.ttf", int(S * 0.80))
+    g = GLYPH[chess.KING]
+    d = ImageDraw.Draw(img)
+    l, t, r, b = d.textbbox((0, 0), g, font=f, stroke_width=4 * k)
+    x, y = (S - (r - l)) / 2 - l, (S - (b - t)) / 2 - t + S * 0.03
+    # аура
+    gl = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    ImageDraw.Draw(gl).text((x, y), g, font=f, fill=VILLAIN_PURPLE + (200,), stroke_width=12 * k,
+                            stroke_fill=VILLAIN_PURPLE + (200,))
+    img.alpha_composite(gl.filter(ImageFilter.GaussianBlur(7 * k)))
+    d = ImageDraw.Draw(img)
+    top = y + t
+    # рожки
+    for sgn in (-1, 1):
+        cx = S / 2 + sgn * S * 0.17
+        d.polygon([(cx - sgn * S * 0.05, top + S * 0.20), (cx + sgn * S * 0.06, top + S * 0.17),
+                   (cx + sgn * S * 0.13, top + S * 0.01)], fill=(45, 20, 70), outline=(215, 175, 255))
+    d.text((x, y), g, font=f, fill=(58, 26, 92), stroke_width=4 * k, stroke_fill=(215, 175, 255))
+    # глаза
+    ey = y + t + (b - t) * 0.50
+    for sgn in (-1, 1):
+        ex = S / 2 + sgn * S * 0.085
+        eg = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+        ImageDraw.Draw(eg).ellipse((ex - S * 0.06, ey - S * 0.04, ex + S * 0.06, ey + S * 0.04),
+                                   fill=(255, 120, 255, 220))
+        img.alpha_composite(eg.filter(ImageFilter.GaussianBlur(3 * k)))
+        ImageDraw.Draw(img).polygon([(ex - sgn * S * 0.05, ey - S * 0.025), (ex + sgn * S * 0.05, ey - S * 0.005),
+                                     (ex + sgn * S * 0.035, ey + S * 0.02), (ex - sgn * S * 0.04, ey + S * 0.01)],
+                                    fill=(255, 235, 255))
+    return img.resize((size, size), Image.LANCZOS)
+
+
+@lru_cache(maxsize=16)
+def minion(ptype: int, size: int = 120) -> Image.Image:
+    """Подконтрольная фигура: белая, с фиолетовой аурой и фиолетовой обводкой."""
+    k = 3
+    S = size * k
+    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    f = font("seguisym.ttf", int(S * 0.80))
+    g = GLYPH[ptype]
+    d = ImageDraw.Draw(img)
+    l, t, r, b = d.textbbox((0, 0), g, font=f, stroke_width=4 * k)
+    x, y = (S - (r - l)) / 2 - l, (S - (b - t)) / 2 - t
+    gl = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    ImageDraw.Draw(gl).text((x, y), g, font=f, fill=VILLAIN_PURPLE + (170,), stroke_width=9 * k,
+                            stroke_fill=VILLAIN_PURPLE + (170,))
+    img.alpha_composite(gl.filter(ImageFilter.GaussianBlur(5 * k)))
+    ImageDraw.Draw(img).text((x, y), g, font=f, fill=(246, 238, 255), stroke_width=4 * k, stroke_fill=(88, 30, 140))
+    return img.resize((size, size), Image.LANCZOS)
+
+
 def sprite(color: bool, ptype: int, size: int = 120) -> Image.Image:
     """Белый ферзь = инопланетянин."""
     if color == chess.WHITE and ptype == chess.QUEEN:

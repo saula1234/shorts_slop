@@ -22,7 +22,7 @@ from chess_slop.episode import LADDERS, VALUE
 from chess_slop.render import (BG, BOARD, BX, BY, CARD_BG, END_REASON, FPS, GREY, MOVE_ANIM, RED, Line, Seg,
                                _ev_after, _ply_anim, _ply_sounds, accent, card_alpha, hero, mix_audio, panel_state,
                                render_left, write_wav)
-from chess_slop.script import notable_events, notable_events_bomb
+from chess_slop.script import notable_events, notable_events_bomb, notable_events_villain
 from chess_slop.sim import run_series
 from chess_slop.sprites import bomb_pawn, font
 from chess_slop.voice import SR, ffmpeg_bin, tts
@@ -46,8 +46,8 @@ CTA_LINES = ["The full series, with every nerf, is on the channel.",
 def _clip_from_game(g: dict, rnd: int) -> dict | None:
     plies = g["plies"]
     end = len(plies) - 1
-    beams = [i for i, p in enumerate(plies) if p["kind"] == "beam"]
-    if g["result"] == "alien_win" and g["reason"] == "king_beamed":
+    beams = [i for i, p in enumerate(plies) if p["kind"] in ("beam", "control")]
+    if g["result"] == "alien_win" and g["reason"] in ("king_beamed", "king_controlled"):
         start = beams[-2] - 2 if len(beams) >= 2 else end - 10
         kind = "win"
     elif g["result"] == "stockfish_win":
@@ -62,9 +62,9 @@ def _clip_from_game(g: dict, rnd: int) -> dict | None:
     if plies[start]["side"] != "white":  # начинаем с хода пришельца — так понятнее
         start = max(0, start - 1)
     seg = plies[start:end + 1]
-    s = sum(2 + VALUE.get(p["captured"] or "", 0) for p in seg if p["kind"] == "beam")
+    s = sum(2 + VALUE.get(p["captured"] or "", 0) for p in seg if p["kind"] in ("beam", "control"))
     s += 8 if kind == "win" else 4
-    s += 3 * sum(1 for p in seg if p["kind"] == "beam" and p["captured"] == "queen")
+    s += 3 * sum(1 for p in seg if p["kind"] in ("beam", "control") and p["captured"] == "queen")
     s -= 0.4 * max(0, len(seg) - 12)
     return {"round": rnd, "seed": g["seed"], "start": start, "end": end, "kind": kind, "score": round(s, 1),
             "game": g}
@@ -107,6 +107,8 @@ def harvest(out: Path, per_round: int = 24, wins_per_round: int = 2, losses: int
     for i, rules in enumerate(ladder):
         games = run_series(rules, per_round, workers=4, seed0=1000 * (i + 1))
         cands = [c for g in games if (c := pick(g, i))]
+        for c in cands:
+            c["variant"] = variant
         cands.sort(key=lambda c: c["score"], reverse=True)
         picked = [c for c in cands if c["kind"] == "win"][:wins_per_round]
         picked += [c for c in cands if c["kind"] == "loss"][:losses if i == len(ladder) - 1 else 0]
@@ -179,6 +181,8 @@ def _clip_brief(c: dict) -> str:
 
     if c.get("variant") == "bomb":
         return _clip_brief_bomb(c)
+    if c.get("variant") == "villain":
+        return _clip_brief_villain(c)
     r = LADDERS["alien"][c["round"]]
     plies = c["game"]["plies"]
     ev = [e for e in notable_events(c["game"]) if c["start"] <= e["ply"] <= c["end"]]
@@ -188,6 +192,39 @@ def _clip_brief(c: dict) -> str:
     lines = [f'{c["id"]}: round {c["round"] + 1}, beam range {r.beam_range}, recharge {r.charge_every} moves; '
              f'Black has {black0}/16 pieces at clip start; Stockfish confidence right before the final move: {conf}%; '
              f'ends with {"ALIEN WINS (king abducted)" if c["kind"] == "win" else "STOCKFISH WINS (alien captured, checkmate)"}']
+    lines += [f"   - {e['event']}" for e in ev]
+    return "\n".join(lines)
+
+
+SYSTEM_VILLAIN = """You write YouTube Shorts copy for the channel "Nerfed Chess". Premise: White has ONLY a king, but he is
+a SUPERVILLAIN (dark purple, glowing eyes). Stockfish (Black, full army) thinks it's a lonely ordinary king. Secret
+power: MIND CONTROL — when charged, he turns a nearby black piece white and it fights for him (purple aura).
+Mind-controlling the black king wins instantly. Each clip is a real game ending. Original villain — never mention any
+movie, comic, studio or existing character. Style: punchy, funny, curiosity first, betrayal jokes, personify Stockfish.
+Spoken English for TTS: no emojis, no hashtags, no chess notation. Answer strictly in json."""
+
+USER_TMPL_VILLAIN = USER_TMPL_BOMB.replace("'STOCKFISH ATE THE WRONG PAWN'", "'STOCKFISH'S QUEEN SWITCHED SIDES'").replace(
+    """Angles to rotate: the trap ("THESE PAWNS ARE BOMBS"), Stockfish's greed ("STOCKFISH LOVES FREE
+PAWNS"), confidence % ("STOCKFISH WAS 95% SURE"), body count ("ONE PAWN, FIVE PIECES GONE"), the king ("WATCH THE
+KING"), the nerf ("ONLY TWO BOMBS LEFT"), the loss ("STOCKFISH FINALLY LEARNED").""",
+    """Angles to rotate: betrayal ("HIS OWN QUEEN BETRAYED HIM"), the disguise ("THIS IS NOT A NORMAL
+KING"), confidence % ("STOCKFISH WAS 95% SURE"), 1 vs 16 ("ONE KING VS SIXTEEN PIECES"), the final control ("WATCH
+THE BLACK KING"), the nerf ("EVEN NERFED HE WON"), the loss ("THE MIND CONTROL BROKE").""")
+
+
+def _clip_brief_villain(c: dict) -> str:
+    from chess_slop.render import confidence
+
+    r = LADDERS["villain"][c["round"]]
+    plies = c["game"]["plies"]
+    ev = [e for e in notable_events_villain(c["game"]) if c["start"] <= e["ply"] <= c["end"]]
+    fen0 = plies[c["start"] - 1]["fen_after"] if c["start"] else c["game"]["start_fen"]
+    black0 = sum(1 for pc in chess.Board(fen0).piece_map().values() if pc.color == chess.BLACK)
+    conf = confidence(max(-3000, min(3000, plies[c["end"] - 1]["eval_white"])))
+    end = "VILLAIN WINS (black king mind-controlled)" if c["kind"] == "win" else "STOCKFISH WINS (checkmate)"
+    lines = [f'{c["id"]}: round {c["round"] + 1}, control range {r.control_range}, recharge {r.charge_every} moves; '
+             f'Black has {black0}/16 pieces at clip start; Stockfish confidence right before the final move: {conf}%; '
+             f'ends with {end}']
     lines += [f"   - {e['event']}" for e in ev]
     return "\n".join(lines)
 
@@ -215,8 +252,9 @@ def write_copy(out: Path) -> list[dict]:
 
     clips = json.loads((out / "clips.json").read_text("utf-8"))
     llm = LLM(Settings.from_env())
-    bomb = clips and clips[0].get("variant") == "bomb"
-    system, tmpl = (SYSTEM_BOMB, USER_TMPL_BOMB) if bomb else (SYSTEM, USER_TMPL)
+    v = clips[0].get("variant", "alien") if clips else "alien"
+    system, tmpl = {"bomb": (SYSTEM_BOMB, USER_TMPL_BOMB),
+                    "villain": (SYSTEM_VILLAIN, USER_TMPL_VILLAIN)}.get(v, (SYSTEM, USER_TMPL))
     data = llm.json(system, tmpl.format(clips="\n".join(_clip_brief(c) for c in clips)),
                     temperature=1.0, max_tokens=12000, thinking=True)
     by_id = {s["id"]: s for s in data.get("shorts", [])}
@@ -296,7 +334,9 @@ class ShortRenderer:
             title = f"{hero()} WIN{'' if bomb else 'S'}"
             sub = END_REASON.get(g["reason"], g["reason"].replace("_", " "))
         else:
-            title, sub = "STOCKFISH WINS", ("the bombs ran out" if bomb else "the alien has fallen")
+            title = "STOCKFISH WINS"
+            sub = {"bomb": "the bombs ran out", "villain": "the mind control broke"}.get(self.variant,
+                                                                                      "the alien has fallen")
         end = Seg("end", t, 0, fen, title=title, subtitle=sub,
                   accent=accent() if win else RED, eval_before=ev, charge_before=charge,
                   white_moves_before=wm, last_move=last, bombs=bombs)
@@ -350,6 +390,8 @@ class ShortRenderer:
         if self.variant == "bomb":
             n = 2 * r.radius + 1
             chip = f"ROUND {self.c['round'] + 1}  ·  {r.bombs} BOMBS  ·  BLAST {n}\u00d7{n}"
+        elif self.variant == "villain":
+            chip = f"ROUND {self.c['round'] + 1}  ·  CONTROL RANGE {r.control_range}  ·  RECHARGE {r.charge_every}"
         else:
             chip = f"ROUND {self.c['round'] + 1}  ·  BEAM RANGE {r.beam_range}  ·  RECHARGE {r.charge_every}"
         d.text((W / 2, BOARD_Y - 56), chip, font=font("segoeuib.ttf", 34), fill=GREY, anchor="ma")
@@ -376,7 +418,7 @@ class ShortRenderer:
                    font=font("impact.ttf", 44), fill=RED if charge <= 0 else accent())
         else:
             # заряд луча
-            d.text((x0 + 26, 14), "BEAM", font=lab, fill=GREY)
+            d.text((x0 + 26, 14), "MIND CONTROL" if self.variant == "villain" else "BEAM", font=lab, fill=GREY)
             gap, mw = 8, 300
             segw = (mw - gap * (every - 1)) / every
             for i in range(every):
@@ -512,7 +554,9 @@ def _queues(base: Path) -> list[dict]:
         state = json.loads(state_p.read_text("utf-8")) if state_p.exists() else {}
         clips = [c for c in json.loads((out / "clips.json").read_text("utf-8"))
                  if c["id"] not in state and (out / f"{c['id']}.mp4").exists()]
-        full = json.loads((ep / "upload.json").read_text("utf-8")) if (ep / "upload.json").exists() else None
+        if not (ep / "upload.json").exists():
+            continue  # полный ролик ещё не загружен — его шортсы не выпускаем
+        full = json.loads((ep / "upload.json").read_text("utf-8"))
         qs.append({"out": out, "state_p": state_p, "state": state, "clips": clips, "full": full,
                    "not_before": datetime.fromisoformat(full["publish_at"]) if full and full.get("publish_at") else None})
     return qs
@@ -571,7 +615,9 @@ def upload_next(base: Path, n: int = 2) -> int:
             desc += f"\n\nFull video — every round, every nerf: https://youtu.be/{q['full']['video_id']}"
         desc += "\n\n#chess #stockfish #shorts"
         tags = ["chess", "stockfish", "chess but", "chess variant", "nerfed chess"]
-        tags += ["bomb chess", "atomic chess", "exploding pawns"] if bomb else ["alien chess"]
+        tags += {"bomb": ["bomb chess", "atomic chess", "exploding pawns"],
+                 "villain": ["supervillain chess", "mind control chess", "villain king"]}.get(c.get("variant"),
+                                                                                         ["alien chess"])
         slot = _next_slot(busy, q["not_before"])
         vid = upload_video(creds, q["out"] / f"{c['id']}.mp4", cp["title"][:95], desc, tags,
                            CATEGORY_GAMING, privacy="private", publish_at=slot, language="en")

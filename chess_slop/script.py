@@ -225,14 +225,121 @@ def teaser_brief(episode: dict[str, Any]) -> str:
         return "(none)"
     ri, j = tz
     p = episode["rounds"][ri]["game"]["plies"][j]
+    if p["kind"] == "control":
+        return f"Round {ri + 1}: the villain mind-controls the black {p['captured']}" + \
+            (" — Stockfish's own king switches sides, villain wins" if p["note"] == "king_controlled" else "")
     gone = ", ".join(f"{d['color']} {d['piece']}" for d in p["destroyed"])
     return f"Round {ri + 1}: black takes a bomb pawn, the blast destroys {gone}" + \
         (" — the black king is blown up" if p["note"] == "king_exploded" else "")
 
 
+# ------------------------------------------------------------------ вариант «король-суперзлодей»
+
+def notable_events_villain(game: dict[str, Any]) -> list[dict[str, Any]]:
+    out = []
+    fen_before = game["start_fen"]
+    minions_before: set[str] = set()
+    for i, p in enumerate(game["plies"]):
+        frm, to = p["uci"][:2], p["uci"][2:4]
+        mover = _piece_at(fen_before, frm)
+        desc = None
+        if p["kind"] == "control":
+            desc = f"MIND CONTROL: the villain king turns the black {p['captured']} on {to} into his minion"
+            if p["note"] == "king_controlled":
+                desc += " — THE BLACK KING IS MIND-CONTROLLED, VILLAIN WINS"
+        elif p["note"] == "checkmate":
+            who = "Villain's minion" if p["side"] == "white" and frm in minions_before else p["side"].title()
+            desc = f"{who} {mover} {frm}-{to}: CHECKMATE"
+        elif p["side"] == "black" and p["captured"] and to in minions_before:
+            desc = f"Black {mover} captures the villain's minion {p['captured']} on {to}"
+        elif p["side"] == "white" and p["captured"]:
+            who = f"minion {mover}" if frm in minions_before else "villain king"
+            desc = f"The {who} captures the black {p['captured']} on {to}"
+        elif p["side"] == "black" and p["note"] == "check":
+            desc = f"Black {mover} {frm}-{to} checks the villain king"
+        if i == 0:
+            desc = desc or f"First move: villain king {frm}-{to}"
+        if desc:
+            out.append({"ply": i, "side": p["side"], "event": desc, "minions": len(p["minions"]),
+                        "stockfish_eval_cp": p["eval_white"] if abs(p["eval_white"]) < 90_000 else None})
+        fen_before = p["fen_after"]
+        minions_before = set(p["minions"])
+    return out
+
+
+SYSTEM_VILLAIN = """You write narration for a YouTube video in the "Chess, but..." genre (think Chesslitics / ChessBattle style).
+Premise: White has ONLY a king — but the king is a SUPERVILLAIN (viewers see him dark purple with glowing eyes).
+Stockfish (playing Black with the full army of 16) thinks it is an ordinary lonely king. Secret power: MIND CONTROL —
+when charged, instead of moving, the villain takes over any black piece within N squares: it turns white and fights
+for him as a "minion" (purple aura). Mind-controlling the black KING = instant win. After each use it recharges for
+M moves. So Stockfish's army slowly betrays it.
+Hook of the series: EVERY TIME THE VILLAIN WINS, HE GETS NERFED (smaller range, longer recharge). Last round he loses.
+It's an original villain — never mention any movie, comic, studio or existing character names.
+
+Voice: energetic, witty YouTube narrator, short punchy sentences, give the villain a dramatic evil persona and Stockfish
+an inner voice ("Stockfish is 96% sure it's winning. Its own queen disagrees."). Spoken English only: no emojis,
+no hashtags, no stage directions, no algebraic notation like "Qxd4" — squares like "f6" are fine but use sparingly.
+Every line is read by TTS separately. Answer strictly in json."""
+
+USER_TMPL_VILLAIN = """The video opens with a cold open: a flash-forward to the most dramatic mind control of the episode:
+{teaser}
+Then the intro and five rounds. Rounds with the key moments of the chosen game (ply = index of half-move in the game;
+comments must use only these ply numbers, and the narration plays right after that half-move happens while the board
+pauses):
+
+{rounds}
+
+Write json in exactly this format:
+{{
+  "title": "YouTube title, <= 70 chars, curiosity + stakes, e.g. 'My King Is a Supervillain — Every Win, I Nerf Him (vs Stockfish)'",
+  "description": "2-3 sentence YouTube description",
+  "tags": ["10-15 tags"],
+  "cold_open": ["1-2 lines, max 18 words total, played over that moment. Pure hook/reaction, no rules yet"],
+  "intro": ["3-4 lines: explain the setup, the secret mind control and the nerf rule fast. ~40-60 words total"],
+  "rounds": [
+    {{"no": 1,
+      "intro": ["1 line: round number, what got nerfed (round 1: just the starting stats)"],
+      "comments": [{{"ply": 0, "text": "one line, 6-20 words"}}],
+      "outro": ["1 line reacting to the result"]}}
+  ],
+  "outro": ["2 lines: wrap-up and a reason to subscribe / tease the next challenge"]
+}}
+Rules:
+- Pacing is everything: the video must stay under 6 minutes. Total narration 450-600 words.
+- 2-5 comments per round (round 1: 2-3). ALWAYS comment the final ply of each game and the biggest mind controls
+  (queen, king). Don't narrate every move like a list — react, joke, build tension.
+- The viewer SEES the board, so never just describe the move. React instead: the villain's evil monologue, Stockfish's
+  inner voice, betrayal jokes (its own pieces switching sides), a minion count, the narrator's fake regret about
+  nerfing. At least half the comments should be funny, not informative.
+- The cold open must be a punchy reaction a stranger instantly gets, NOT a move description. Good shape:
+  "Stockfish's own king just switched sides." / "Watch Stockfish's queen betray it."
+- Round intros must be short (max 20 words) and must not just repeat the test numbers every time.
+- Round outros are punchy reactions (a joke or a cliffhanger about the next nerf), NOT summaries; never start
+  them with "Round N:".
+- Use the test-series win rates to raise stakes at least twice ("in testing he won only two out of thirty-six").
+- Vary the jokes, don't repeat phrases or sentence shapes between rounds."""
+
+
+def round_brief_villain(r: dict[str, Any]) -> str:
+    g, rules = r["game"], r["rules"]
+    lines = [f"ROUND {r['no']} — rules: mind-control range {rules['control_range']} squares, recharge every "
+             f"{rules['charge_every']} moves ({r['nerf']}). In our test series the villain won "
+             f"{r['series']['alien_wins']}/{r['series']['games']} games.",
+             f"Shown game: {g['result'].replace('alien_win', 'villain_win')} by {g['reason']} after "
+             f"{g['white_moves']} villain moves, {g['beams']} mind controls. Last ply index: {len(g['plies']) - 1}.",
+             "Key moments:"]
+    for e in notable_events_villain(g):
+        ev_s = f", Stockfish eval {e['stockfish_eval_cp']:+d} cp from White's view" if e["stockfish_eval_cp"] is not None else ""
+        lines.append(f"  ply {e['ply']}: {e['event']} (minions: {e['minions']}{ev_s})")
+    return "\n".join(lines)
+
+
 def write_script(episode: dict[str, Any], out: Path, settings: Settings | None = None) -> dict[str, Any]:
     llm = LLM(settings or Settings.from_env())
-    if episode.get("variant") == "bomb":
+    if episode.get("variant") == "villain":
+        rounds_txt = "\n\n".join(round_brief_villain(r) for r in episode["rounds"])
+        system, user = SYSTEM_VILLAIN, USER_TMPL_VILLAIN.format(rounds=rounds_txt, teaser=teaser_brief(episode))
+    elif episode.get("variant") == "bomb":
         rounds_txt = "\n\n".join(round_brief_bomb(r) for r in episode["rounds"])
         system, user = SYSTEM_BOMB, USER_TMPL_BOMB.format(rounds=rounds_txt, teaser=teaser_brief(episode))
     else:

@@ -21,7 +21,7 @@ from PIL import Image, ImageDraw, ImageFilter
 from chess_slop import sfx
 import random
 
-from chess_slop.sprites import ALIEN_GREEN, alien, bomb_pawn, font, piece, sprite
+from chess_slop.sprites import ALIEN_GREEN, VILLAIN_PURPLE, alien, bomb_pawn, font, minion, piece, sprite, villain
 from chess_slop.voice import SR, ffmpeg_bin, tts
 
 W, H, FPS = 1920, 1080, 30
@@ -42,16 +42,34 @@ VARIANT = "alien"  # выставляет Renderer по episode.json
 
 
 def accent() -> tuple:
-    return BOMB_ACC if VARIANT == "bomb" else ALIEN_GREEN
+    return {"bomb": BOMB_ACC, "villain": VILLAIN_PURPLE}.get(VARIANT, ALIEN_GREEN)
 
 
 def hero() -> str:
-    return "BOMBS" if VARIANT == "bomb" else "ALIEN"
+    return {"bomb": "BOMBS", "villain": "VILLAIN"}.get(VARIANT, "ALIEN")
+
+
+SPECIAL_KINDS = ("beam", "control")
+
+
+def special(p: dict) -> bool:
+    return p["kind"] in SPECIAL_KINDS or bool(p.get("blasts"))
+
+
+def marks(p: dict) -> tuple:
+    """Помеченные клетки после полухода: бомбы (bomb) или миньоны (villain)."""
+    return tuple(p.get("bombs", p.get("minions", ())))
+
+
+def rng_of(rules: dict) -> int:
+    return rules.get("beam_range", rules.get("control_range", 0))
 
 
 END_REASON = {"king_beamed": "king abducted", "king_exploded": "king blown up",
+              "king_controlled": "king mind-controlled",
               "self_destruct": "own king caught in the blast", "king_exposed": "blast left the king exposed"}
-BIG_NOTES = ("king_beamed", "checkmate", "alien_captured", "king_exploded", "self_destruct", "king_exposed")
+BIG_NOTES = ("king_beamed", "checkmate", "alien_captured", "king_exploded", "self_destruct", "king_exposed",
+             "king_controlled")
 LINE_GAP = 0.22
 MATE_SHOW = 3000
 
@@ -98,16 +116,16 @@ def pick_teaser(ep: dict[str, Any]) -> tuple[int, int] | None:
     best, key = None, None
     for ri, r in enumerate(ep["rounds"]):
         for j, p in enumerate(r["game"]["plies"]):
-            if not p.get("blasts"):
+            if not (p.get("blasts") or p["kind"] == "control"):
                 continue
-            k = (p["note"] == "king_exploded", len(p["destroyed"]), -ri)
+            k = (p["note"] in ("king_exploded", "king_controlled"), len(p.get("destroyed", [])), -ri)
             if key is None or k > key:
                 best, key = (ri, j), k
     return best
 
 
 def _ply_anim(p: dict, quiet: bool) -> float:
-    if p["kind"] == "beam":
+    if p["kind"] in SPECIAL_KINDS:
         return BEAM_ANIM
     if p.get("blasts"):
         return (MOVE_ANIM if p["kind"] == "move" else 0.0) + BLAST_ANIM
@@ -115,8 +133,8 @@ def _ply_anim(p: dict, quiet: bool) -> float:
 
 
 def _ply_sounds(sounds: list, t: float, p: dict, anim: float) -> None:
-    if p["kind"] == "beam":
-        sounds.append((t, "beam"))
+    if p["kind"] in SPECIAL_KINDS:
+        sounds.append((t, p["kind"]))
     elif p.get("blasts"):
         mv = MOVE_ANIM if p["kind"] == "move" else 0.0
         if mv:
@@ -171,7 +189,7 @@ def build_timeline(ep: dict[str, Any], script: dict[str, Any], cache: Path):
         i0 = max(0, j - 3)
         prev = g["plies"][i0 - 1] if i0 else None
         fen = prev["fen_after"] if prev else g["start_fen"]
-        bombs = tuple(prev["bombs"] if prev else g["start_bombs"])
+        bombs = marks(prev) if prev else tuple(g.get("start_bombs", ()))
         ev = prev["eval_white"] if prev else g["plies"][0]["eval_white"]
         voice_end = say(script["cold_open"], t + 0.25)
         last = None
@@ -187,11 +205,11 @@ def build_timeline(ep: dict[str, Any], script: dict[str, Any], cache: Path):
             segs.append(s)
             _ply_sounds(sounds, t, p, anim)
             t += s.dur
-            fen, ev, bombs = p["fen_after"], _ev_after(p), tuple(p.get("bombs", ()))
-            last = (chess.parse_square(p["uci"][:2]), chess.parse_square(p["uci"][2:4]), bool(p.get("blasts")))
+            fen, ev, bombs = p["fen_after"], _ev_after(p), marks(p)
+            last = (chess.parse_square(p["uci"][:2]), chess.parse_square(p["uci"][2:4]), special(p))
             wm += p["side"] == "white"
 
-    title = f"{r0['rules']['bombs']} BOMBS vs STOCKFISH" if bomb else "1 ALIEN vs STOCKFISH"
+    title = f"{r0['rules']['bombs']} BOMBS vs STOCKFISH" if bomb else f"1 {hero()} vs STOCKFISH"
     intro = Seg("card", t, 0, g0["start_fen"], title=title,
                 subtitle="every win = NERF", accent=accent(), card_for=3.0,
                 eval_before=g0["plies"][0]["eval_white"], charge_before=charge0(r0["rules"]),
@@ -223,7 +241,7 @@ def build_timeline(ep: dict[str, Any], script: dict[str, Any], cache: Path):
             if not 0 <= j < len(plies):
                 return False
             q = plies[j]
-            return q["kind"] == "beam" or bool(q.get("blasts")) or bool(q["captured"]) or bool(q["note"]) \
+            return special(q) or bool(q["captured"]) or bool(q["note"]) \
                 or j in comments
 
         fen, last, wm = g["start_fen"], None, 0
@@ -246,9 +264,8 @@ def build_timeline(ep: dict[str, Any], script: dict[str, Any], cache: Path):
             _ply_sounds(sounds, t, p, anim)
             t += dur
             fen, ev, charge = p["fen_after"], _ev_after(p), p["charge"]
-            bombs = tuple(p.get("bombs", ()))
-            last = (chess.parse_square(p["uci"][:2]), chess.parse_square(p["uci"][2:4]),
-                    p["kind"] == "beam" or bool(p.get("blasts")))
+            bombs = marks(p)
+            last = (chess.parse_square(p["uci"][:2]), chess.parse_square(p["uci"][2:4]), special(p))
             wm += p["side"] == "white"
 
         win = g["result"] == "alien_win"
@@ -274,7 +291,7 @@ def build_timeline(ep: dict[str, Any], script: dict[str, Any], cache: Path):
     lp = lr["game"]["plies"][-1]
     out = Seg("card", t, len(ep["rounds"]) - 1, lp["fen_after"], title="FINAL SCORE",
               subtitle=f"{hero()} {score[0]}  –  {score[1]} STOCKFISH", accent=accent(), score=tuple(score),
-              eval_before=_ev_after(lp), charge_before=0, bombs=tuple(lp.get("bombs", ())),
+              eval_before=_ev_after(lp), charge_before=0, bombs=marks(lp),
               white_moves_before=lr["game"]["white_moves"])
     end = say(script.get("outro", []), t + 0.5)
     out.dur = end - t + 1.2
@@ -342,15 +359,16 @@ def tint(img: Image.Image, sq: int, color: tuple, alpha: int) -> None:
     img.alpha_composite(ov, (x, y))
 
 
-def range_zone(img: Image.Image, alien_sq: int, rng: int, alpha: float = 1.0) -> None:
+def range_zone(img: Image.Image, alien_sq: int, rng: int, alpha: float = 1.0, color: tuple | None = None) -> None:
+    color = color or accent()
     f, r = chess.square_file(alien_sq), chess.square_rank(alien_sq)
     f0, f1, r0, r1 = max(0, f - rng), min(7, f + rng), max(0, r - rng), min(7, r + rng)
     x0, y0 = BX + f0 * SQ, BY + (7 - r1) * SQ
     x1, y1 = BX + (f1 + 1) * SQ, BY + (8 - r0) * SQ
     ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(ov)
-    d.rectangle((x0, y0, x1 - 1, y1 - 1), fill=ALIEN_GREEN + (int(48 * alpha),),
-                outline=ALIEN_GREEN + (int(220 * alpha),), width=5)
+    d.rectangle((x0, y0, x1 - 1, y1 - 1), fill=color + (int(48 * alpha),),
+                outline=color + (int(220 * alpha),), width=5)
     img.alpha_composite(ov)
 
 
@@ -358,6 +376,12 @@ def piece_sprite(pc: chess.Piece, sq: int, bombs=()) -> Image.Image:
     if VARIANT == "bomb":
         if pc.color == chess.WHITE and pc.piece_type == chess.PAWN and chess.square_name(sq) in bombs:
             return bomb_pawn(SQ)
+        return piece(pc.color, pc.piece_type, SQ)
+    if VARIANT == "villain":
+        if pc.color == chess.WHITE and chess.square_name(sq) in bombs:
+            return minion(pc.piece_type, SQ)
+        if pc.color == chess.WHITE and pc.piece_type == chess.KING:
+            return villain(SQ)
         return piece(pc.color, pc.piece_type, SQ)
     return sprite(pc.color, pc.piece_type, SQ)
 
@@ -394,6 +418,12 @@ def alien_sq(board: chess.Board) -> int | None:
     return next(iter(board.pieces(chess.QUEEN, chess.WHITE)), None)
 
 
+def hero_sq(board: chess.Board) -> int | None:
+    if VARIANT == "villain":
+        return board.king(chess.WHITE)
+    return alien_sq(board) if VARIANT == "alien" else None
+
+
 def check_glow(img: Image.Image, board: chess.Board) -> None:
     if board.is_check():
         k = board.king(board.turn)
@@ -412,16 +442,16 @@ def render_left(seg: Seg, tl: float, rules: dict, ep_round: dict) -> Image.Image
         before, after = chess.Board(seg.fen), chess.Board(p["fen_after"])
         frm, to = chess.parse_square(p["uci"][:2]), chess.parse_square(p["uci"][2:4])
         blast = bool(p.get("blasts"))
-        bombs_after = p.get("bombs", ())
+        bombs_after = marks(p)
         q = tl / seg.anim if seg.anim else 1.0
         if q >= 1:
-            special = p["kind"] == "beam" or blast
-            tint(img, frm, last_color(special), 110)
-            tint(img, to, last_color(special), 110)
+            sp = special(p)
+            tint(img, frm, last_color(sp), 110)
+            tint(img, to, last_color(sp), 110)
             check_glow(img, after)
-            a = alien_sq(after) if VARIANT == "alien" else None
-            if a is not None and p["charge"] >= rules["charge_every"]:
-                range_zone(img, a, rules["beam_range"])
+            a = hero_sq(after)
+            if a is not None and p["charge"] >= rules["charge_every"] and p["note"] not in BIG_NOTES:
+                range_zone(img, a, rng_of(rules))
             draw_pieces(img, after, bombs=bombs_after)
             if p["note"] in BIG_NOTES and not blast:
                 flash = clamp01(1 - (tl - seg.anim) / 0.6)
@@ -442,6 +472,8 @@ def render_left(seg: Seg, tl: float, rules: dict, ep_round: dict) -> Image.Image
             tint(img, lt, last_color(lb), int(110 * fade))
         if p["kind"] == "beam":
             draw_beam(img, before, frm, to, q, rules)
+        elif p["kind"] == "control":
+            draw_control(img, before, after, frm, to, q, rules, seg.bombs, bombs_after)
         else:
             target = chess.Board(p["fen_mid"]) if blast else after
             if blast:  # бомба под ударом мигает перед взрывом
@@ -455,9 +487,9 @@ def render_left(seg: Seg, tl: float, rules: dict, ep_round: dict) -> Image.Image
         tint(img, lf, last_color(lb), 110)
         tint(img, lt, last_color(lb), 110)
     check_glow(img, board)
-    a = alien_sq(board) if VARIANT == "alien" else None
+    a = hero_sq(board)
     if a is not None and seg.charge_before >= rules["charge_every"] and seg.kind == "card":
-        range_zone(img, a, rules["beam_range"])
+        range_zone(img, a, rng_of(rules))
     draw_pieces(img, board, bombs=seg.bombs)
     alpha = card_alpha(seg, tl)
     if alpha > 0:
@@ -592,7 +624,7 @@ def draw_blast(img: Image.Image, mid: chess.Board, center: int, radius: int, des
 
 
 def draw_beam(img: Image.Image, before: chess.Board, a_sq: int, t_sq: int, q: float, rules: dict) -> None:
-    range_zone(img, a_sq, rules["beam_range"], alpha=1 - clamp01((q - 0.75) / 0.25))
+    range_zone(img, a_sq, rng_of(rules), alpha=1 - clamp01((q - 0.75) / 0.25))
     victim = before.piece_at(t_sq)
     draw_pieces(img, before, skip={t_sq})
     (ax, ay), (tx, ty) = sq_center(a_sq), sq_center(t_sq)
@@ -614,6 +646,54 @@ def draw_beam(img: Image.Image, before: chess.Board, a_sq: int, t_sq: int, q: fl
         paste_sprite(img, sprite(victim.color, victim.piece_type, SQ), vx, vy, 1 - 0.9 * k, 1 - 0.5 * k)
     # инопланетянин поверх луча
     paste_sprite(img, alien(SQ), ax, ay, 1 + 0.12 * math.sin(math.pi * clamp01(q / 0.9)))
+
+
+def draw_control(img: Image.Image, before: chess.Board, after: chess.Board, v_sq: int, t_sq: int, q: float,
+                 rules: dict, marks_before, marks_after) -> None:
+    """Контроль разума: фиолетовые волны от злодея к цели, цель перекрашивается в миньона."""
+    range_zone(img, v_sq, rng_of(rules), alpha=1 - clamp01((q - 0.75) / 0.25), color=VILLAIN_PURPLE)
+    draw_pieces(img, before, skip={t_sq, v_sq}, bombs=marks_before)
+    (vx, vy), (tx, ty) = sq_center(v_sq), sq_center(t_sq)
+    ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(ov)
+    fade = 1 - clamp01((q - 0.8) / 0.2)
+    # связь злодей → цель
+    grow = ease(q / 0.25)
+    ex, ey = vx + (tx - vx) * grow, vy + (ty - vy) * grow
+    for w, al in ((26, 50), (12, 110), (4, 230)):
+        d.line((vx, vy, ex, ey), fill=VILLAIN_PURPLE + (int(al * fade),), width=w)
+    # волны бегут к цели
+    for k in range(4):
+        f = q * 2.0 - k * 0.22
+        if 0 < f < 1:
+            px, py = vx + (tx - vx) * f, vy + (ty - vy) * f
+            r = 22 + 30 * f
+            d.ellipse((px - r, py - r, px + r, py + r), outline=(225, 180, 255, int(230 * (1 - f) * fade)), width=6)
+    # спираль вокруг цели
+    k2 = clamp01((q - 0.25) / 0.6)
+    if 0 < k2 < 1:
+        for i in range(10):
+            a = 2 * math.pi * i / 10 + q * 14
+            rr = SQ * (0.75 - 0.45 * k2)
+            px, py = tx + math.cos(a) * rr, ty + math.sin(a) * rr
+            d.ellipse((px - 7, py - 7, px + 7, py + 7), fill=(235, 200, 255, int(230 * (1 - k2 * 0.5))))
+    img.alpha_composite(ov)
+    # цель: чёрная → миньон
+    old, new = before.piece_at(t_sq), after.piece_at(t_sq)
+    flip = ease((q - 0.45) / 0.25)
+    pulse = 1 + 0.12 * math.sin(math.pi * clamp01((q - 0.3) / 0.5))
+    if old is not None:
+        paste_sprite(img, piece_sprite(old, t_sq, marks_before), tx, ty, pulse, 1 - flip)
+    if new is not None and flip > 0:
+        paste_sprite(img, piece_sprite(new, t_sq, marks_after), tx, ty, pulse, flip)
+    fl = 1 - abs(q - 0.55) / 0.12
+    if fl > 0:
+        ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        r = SQ * 0.9
+        ImageDraw.Draw(ov).ellipse((tx - r, ty - r, tx + r, ty + r), fill=(240, 210, 255, int(170 * fl)))
+        img.alpha_composite(ov)
+    # злодей поверх
+    paste_sprite(img, villain(SQ), vx, vy, 1 + 0.12 * math.sin(math.pi * clamp01(q / 0.9)))
 
 
 def draw_card(img: Image.Image, title: str, subtitle: str, accent: tuple, alpha: float) -> None:
@@ -656,7 +736,7 @@ def panel_state(seg: Seg, tl: float, ep: dict) -> tuple:
         ev = ev + (target - ev) * k
         switch = MOVE_ANIM if p.get("blasts") and p["kind"] == "move" else seg.anim
         if tl >= switch:
-            bombs = len(p.get("bombs", ()))
+            bombs = len(marks(p))
         if tl >= seg.anim:
             charge = p["charge"]
             fen = p["fen_after"]
@@ -668,9 +748,11 @@ def panel_state(seg: Seg, tl: float, ep: dict) -> tuple:
     if VARIANT == "bomb":
         return (r["no"], n_rounds, r["nerf"] if seg.rnd else "starting stats", rules["radius"], bombs,
                 rules["bombs"], confidence(ev), int(round(ev / 10)), black, seg.score, wm)
-    if alien_sq(bd) is None:
+    if VARIANT == "alien" and alien_sq(bd) is None:
         charge = -1  # пришельца съели — луча больше нет
-    return (r["no"], n_rounds, r["nerf"] if seg.rnd else "starting stats", rules["beam_range"], charge,
+    if VARIANT == "villain":
+        wm = bombs  # в нижней строке вместо номера хода — число миньонов
+    return (r["no"], n_rounds, r["nerf"] if seg.rnd else "starting stats", rng_of(rules), charge,
             rules["charge_every"], confidence(ev), int(round(ev / 10)), black, seg.score, wm)
 
 
@@ -743,26 +825,27 @@ def _panel_bombs(img, d, x0, y, w, radius, left, total) -> None:
 
 def _panel_alien(img, d, x0, y, w, rng, charge, every) -> None:
     lab, val = font("segoeui.ttf", 24), font("segoeuib.ttf", 38)
-    img.alpha_composite(alien(112), (x0 + 22, y + 34))
-    d.text((x0 + 158, y + 20), "BEAM RANGE", font=lab, fill=GREY)
+    vil = VARIANT == "villain"
+    img.alpha_composite(villain(112) if vil else alien(112), (x0 + 22, y + 34))
+    d.text((x0 + 158, y + 20), "CONTROL RANGE" if vil else "BEAM RANGE", font=lab, fill=GREY)
     d.text((x0 + 158, y + 46), f"{rng} SQUARE{'S' if rng > 1 else ''}", font=val, fill=(255, 255, 255))
     d.text((x0 + 158, y + 98), "RECHARGE", font=lab, fill=GREY)
     d.text((x0 + 158, y + 124), f"EVERY {every} MOVES", font=val, fill=(255, 255, 255))
     mx, mw = x0 + 470, w - 470 - 26
-    d.text((mx, y + 20), "BEAM CHARGE", font=lab, fill=GREY)
+    d.text((mx, y + 20), "MIND CONTROL" if vil else "BEAM CHARGE", font=lab, fill=GREY)
     gap = 8
     segw = (mw - gap * (every - 1)) / max(1, every)
     ready = charge >= every
     dead = charge < 0
     for i in range(every):
         sx0 = mx + i * (segw + gap)
-        fill = ALIEN_GREEN if i < charge else (55, 58, 78)
+        fill = accent() if i < charge else (55, 58, 78)
         d.rounded_rectangle((sx0, y + 58, sx0 + segw, y + 96), 8, fill=fill)
     if dead:
         d.text((mx, y + 112), "ALIEN LOST", font=font("impact.ttf", 46), fill=RED)
     else:
         d.text((mx, y + 112), "READY!" if ready else f"CHARGING {charge}/{every}",
-               font=font("impact.ttf", 46) if ready else val, fill=ALIEN_GREEN if ready else GREY)
+               font=font("impact.ttf", 46) if ready else val, fill=accent() if ready else GREY)
 
 
 
@@ -773,7 +856,10 @@ def _panel_bottom(img, d, x0, w, black, wm, cap, lines) -> Image.Image:
     d.rounded_rectangle((x0, y, x0 + w, y + 74), 18, fill=CARD_BG)
     d.text((x0 + 26, y + 18), "BLACK ARMY", font=lab, fill=GREY)
     d.text((x0 + 190, y + 10), f"{black}/16", font=val, fill=(255, 255, 255))
-    d.text((x0 + w - 26, y + 10), f"MOVE {max(1, wm)}", font=val, fill=(255, 255, 255), anchor="ra")
+    if VARIANT == "villain":
+        d.text((x0 + w - 26, y + 10), f"MINIONS {wm}", font=val, fill=VILLAIN_PURPLE, anchor="ra")
+    else:
+        d.text((x0 + w - 26, y + 10), f"MOVE {max(1, wm)}", font=val, fill=(255, 255, 255), anchor="ra")
 
     # E: субтитры
     y = BY + 634
@@ -835,7 +921,7 @@ def mix_audio(lines: list[Line], sounds: list[tuple[float, str]], total: float) 
         s = int(ln.start * SR)
         voice[s:s + len(ln.audio)] += ln.audio[: n - s]
     fx = np.zeros(n, dtype=np.float32)
-    gains = {"move": 0.35, "capture": 0.5, "beam": 0.45, "check": 0.4, "win": 0.5, "lose": 0.5, "whoosh": 0.5, "boom": 0.85}
+    gains = {"move": 0.35, "capture": 0.5, "beam": 0.45, "check": 0.4, "win": 0.5, "lose": 0.5, "whoosh": 0.5, "boom": 0.85, "control": 0.5}
     for t, name in sounds:
         x = sfx.get(name) * gains[name]
         s = int(t * SR)

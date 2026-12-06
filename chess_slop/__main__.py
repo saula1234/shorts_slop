@@ -16,7 +16,7 @@ def main() -> None:
                                        "shorts", "shorts-upload"])
     ap.add_argument("dir", type=Path, nargs="?", default=Path("data/chess/ep1"))
     ap.add_argument("--games", type=int, default=24, help="партий на раунд при отборе")
-    ap.add_argument("--variant", choices=["alien", "bomb"], default="alien", help="games: какая механика")
+    ap.add_argument("--variant", choices=["alien", "bomb", "villain"], default="alien", help="games: какая механика")
     ap.add_argument("--from", dest="t0", type=float, default=0.0, help="рендер с секунды")
     ap.add_argument("--to", dest="t1", type=float, default=None, help="рендер до секунды")
     ap.add_argument("--at", type=str, default="", help="секунды для stills через запятую")

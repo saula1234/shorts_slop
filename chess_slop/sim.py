@@ -15,6 +15,9 @@ def _worker(args: tuple[dict, list[int], dict]) -> list[dict[str, Any]]:
     if rules_d.get("variant") == "bomb":
         from chess_slop.bomb import BombRules, play_game as play
         rules = BombRules(**rules_d)
+    elif rules_d.get("variant") == "villain":
+        from chess_slop.villain import VillainRules, play_game as play
+        rules = VillainRules(**rules_d)
     else:
         rules, play = AlienRules(**rules_d), play_game
     eng = open_engine(threads=1)

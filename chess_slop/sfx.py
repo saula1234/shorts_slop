@@ -74,6 +74,16 @@ def get(name: str) -> np.ndarray:
         crack = n * np.exp(-t * 40) * 0.8
         x = (rumble * np.exp(-t * 2.2) + 1.4 * thump + crack)
         return (x / np.abs(x).max() * 0.9).astype(np.float32)
+    if name == "control":
+        # «психическая» волна: два расстроенных тона с вибрато, тон уходит вверх, плюс низкий гул
+        t = _t(1.2)
+        f = 180 + 520 * (t / t[-1]) ** 1.3
+        vib = 1 + 0.03 * np.sin(2 * np.pi * 7 * t)
+        ph = 2 * np.pi * np.cumsum(f * vib) / SR
+        x = np.sin(ph) + 0.7 * np.sin(ph * 1.012) + 0.35 * np.sin(2 * ph + 1.0)
+        x += 0.6 * np.sin(2 * np.pi * 55 * t) * np.exp(-t * 1.5)
+        x *= _env(len(t), 0.08, 0.4)
+        return (x / np.abs(x).max() * 0.7).astype(np.float32)
     if name == "whoosh":
         t = _t(0.6)
         n = rng.standard_normal(len(t)).astype(np.float32)
