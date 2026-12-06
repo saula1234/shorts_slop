@@ -64,7 +64,7 @@ def build_description(ep: dict, script: dict, work: Path) -> str:
     return "\n".join(parts)[:4900]
 
 
-def upload(work: Path, publish_in_min: int = 20) -> str:
+def upload(work: Path, publish_in_min: int = 20, publish_at: datetime | None = None) -> str:
     from shorts_slop.uploader import channel_title, get_credentials, upload_video
 
     done = work / "upload.json"
@@ -82,8 +82,8 @@ def upload(work: Path, publish_in_min: int = 20) -> str:
     desc = build_description(ep, script, work)
     title = script["title"][:100]
     tags = [t for t in script.get("tags", []) if len(t) < 60][:20]
-    publish_at = datetime.now(timezone.utc) + timedelta(minutes=publish_in_min)
-    print(f"Загружаю «{title}» → {CHANNEL_TITLE}, публикация в {publish_at.astimezone():%H:%M}")
+    publish_at = publish_at or datetime.now(timezone.utc) + timedelta(minutes=publish_in_min)
+    print(f"Загружаю «{title}» → {CHANNEL_TITLE}, публикация {publish_at.astimezone():%d.%m %H:%M}")
     vid = upload_video(creds, work / "video.mp4", title, desc, tags, CATEGORY_GAMING,
                        privacy="private", publish_at=publish_at, language="en")
     done.write_text(json.dumps({"video_id": vid, "title": title, "publish_at": publish_at.isoformat()},

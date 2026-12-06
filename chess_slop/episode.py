@@ -1,6 +1,7 @@
-"""Эпизод «Every time the Alien wins, it gets NERFED»: лестница раундов → партии → отбор зрелищных.
+"""Эпизод «Every time it wins, it gets NERFED»: лестница раундов → партии → отбор зрелищных.
 
-Результат — episode.json: список раундов с правилами и одной выбранной партией на раунд.
+Варианты: alien (пришелец с лучом, variant.py) и bomb (пешки-бомбы, bomb.py).
+Результат — episode.json: вариант, раунды с правилами и одной выбранной партией на раунд.
 """
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from chess_slop.sim import run_series, summarize
+from chess_slop.bomb import BombRules
 from chess_slop.variant import AlienRules
 
 # Каждая победа инопланетянина → нерф. Последний раунд (R1) по прогонам не выигрывается вообще:
@@ -20,10 +22,31 @@ LADDER = [
     AlienRules(2, 4, "Round 4"),
     AlienRules(1, 2, "Round 5"),
 ]
+# Пешки-бомбы: бомб 8 → 2, потом взрыв 5x5 → 3x3. Прогоны (36 партий): ~85% → 86% → 67% → 31% → ~5%.
+BOMB_LADDER = [
+    BombRules(8, 0, 2, "Round 1"),
+    BombRules(6, 0, 2, "Round 2"),
+    BombRules(4, 0, 2, "Round 3"),
+    BombRules(2, 0, 2, "Round 4"),
+    BombRules(2, 0, 1, "Round 5"),
+]
+LADDERS = {"alien": LADDER, "bomb": BOMB_LADDER}
+CONCEPTS = {"alien": "Every time the Alien wins, it gets NERFED",
+            "bomb": "Every time the Bomb Pawns win, they get NERFED"}
 VALUE = {"pawn": 1, "knight": 3, "bishop": 3, "rook": 5, "queen": 9, "king": 0}
 
 
-def nerf_text(prev: AlienRules | None, cur: AlienRules) -> str:
+def nerf_text(prev, cur) -> str:
+    if isinstance(cur, BombRules):
+        size = lambda r: f"{2 * r + 1}x{2 * r + 1}"  # noqa: E731
+        if prev is None:
+            return f"{cur.bombs} bombs · blast {size(cur.radius)}"
+        parts = []
+        if cur.bombs != prev.bombs:
+            parts.append(f"Bombs {prev.bombs} → {cur.bombs}")
+        if cur.radius != prev.radius:
+            parts.append(f"Blast {size(prev.radius)} → {size(cur.radius)}")
+        return " · ".join(parts)
     if prev is None:
         return f"Beam range {cur.beam_range} · recharge {cur.charge_every} moves"
     parts = []
@@ -39,6 +62,8 @@ def spectacle(g: dict[str, Any], want: str, target_len: int) -> float:
     if g["result"] != want:
         return float("-inf")
     plies = g["plies"]
+    if "blasts" in plies[0]:
+        return _bomb_spectacle(g, want, target_len)
     beams = [p for p in plies if p["kind"] == "beam"]
     s = 2.0 * min(len(beams), 6) + 0.5 * sum(VALUE.get(p["captured"] or "", 0) for p in beams)
     s += 0.3 * sum(VALUE.get(p["captured"] or "", 0) for p in plies if p["side"] == "white" and p["kind"] == "move")
@@ -52,13 +77,28 @@ def spectacle(g: dict[str, Any], want: str, target_len: int) -> float:
     return s
 
 
-def build(out: Path, n_games: int = 24, workers: int = 4) -> dict[str, Any]:
+def _bomb_spectacle(g: dict[str, Any], want: str, target_len: int) -> float:
+    plies = g["plies"]
+    blasts = [p for p in plies if p["blasts"]]
+    killed = [d for p in blasts for d in p["destroyed"] if d["color"] == "black"]
+    s = 2.5 * min(len(blasts), 5) + 0.4 * sum(VALUE.get(d["piece"], 0) for d in killed)
+    s += 1.5 * max((len([d for d in p["destroyed"] if d["color"] == "black"]) for p in blasts), default=0)
+    s -= 0.7 * max(0, g["white_moves"] - target_len) + 0.3 * max(0, target_len - g["white_moves"])
+    if g["reason"] == "king_exploded":
+        s += 6
+    if want == "stockfish_win":
+        s += 0.2 * min(g["white_moves"], 40)
+    return s
+
+
+def build(out: Path, n_games: int = 24, workers: int = 4, variant: str = "alien") -> dict[str, Any]:
+    ladder = LADDERS[variant]
     rounds = []
     prev = None
-    for i, rules in enumerate(LADDER):
-        final = i == len(LADDER) - 1
+    for i, rules in enumerate(ladder):
+        final = i == len(ladder) - 1
         games = run_series(rules, n_games, workers=workers, seed0=1000 * (i + 1))
-        print(f"[{rules.label} R{rules.beam_range}/{rules.charge_every}] {summarize(games)}", flush=True)
+        print(f"[{rules.label} {nerf_text(None, rules)}] {summarize(games)}", flush=True)
         want = "stockfish_win" if final else "alien_win"
         target = 6 if i == 0 else 20
         ranked = sorted(games, key=lambda g: spectacle(g, want, target), reverse=True)
@@ -74,7 +114,7 @@ def build(out: Path, n_games: int = 24, workers: int = 4) -> dict[str, Any]:
             "game": best,
         })
         prev = rules
-    ep = {"concept": "Every time the Alien wins, it gets NERFED", "rounds": rounds}
+    ep = {"variant": variant, "concept": CONCEPTS[variant], "rounds": rounds}
     out.mkdir(parents=True, exist_ok=True)
     (out / "episode.json").write_text(json.dumps(ep, ensure_ascii=False), "utf-8")
     return ep

@@ -66,6 +66,14 @@ def get(name: str) -> np.ndarray:
             s = int(i * step * SR)
             out[s:s + len(x)] += x[: len(out) - s]
         return (out / np.abs(out).max() * 0.5).astype(np.float32)
+    if name == "boom":
+        t = _t(1.6)
+        n = rng.standard_normal(len(t)).astype(np.float32)
+        rumble = _lowpass(n, 0.02) * 3.0 + _lowpass(n, 0.12) * 0.6
+        thump = np.sin(2 * np.pi * (70 - 30 * t / t[-1]) * t) * np.exp(-t * 5)
+        crack = n * np.exp(-t * 40) * 0.8
+        x = (rumble * np.exp(-t * 2.2) + 1.4 * thump + crack)
+        return (x / np.abs(x).max() * 0.9).astype(np.float32)
     if name == "whoosh":
         t = _t(0.6)
         n = rng.standard_normal(len(t)).astype(np.float32)

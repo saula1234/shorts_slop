@@ -16,11 +16,14 @@ def main() -> None:
                                        "shorts", "shorts-upload"])
     ap.add_argument("dir", type=Path, nargs="?", default=Path("data/chess/ep1"))
     ap.add_argument("--games", type=int, default=24, help="партий на раунд при отборе")
+    ap.add_argument("--variant", choices=["alien", "bomb"], default="alien", help="games: какая механика")
     ap.add_argument("--from", dest="t0", type=float, default=0.0, help="рендер с секунды")
     ap.add_argument("--to", dest="t1", type=float, default=None, help="рендер до секунды")
     ap.add_argument("--at", type=str, default="", help="секунды для stills через запятую")
     ap.add_argument("--force", action="store_true", help="пересчитать шаг, даже если есть кеш")
     ap.add_argument("--n", type=int, default=1, help="shorts-upload: сколько загрузить за запуск")
+    ap.add_argument("--publish", type=str, default=None,
+                    help="upload: время публикации ISO, напр. 2026-12-08T17:00Z (иначе через 20 мин)")
     ap.add_argument("--only", type=str, default=None, help="shorts: перерендерить один ролик (s01…)")
     a = ap.parse_args()
     d: Path = a.dir
@@ -41,7 +44,9 @@ def main() -> None:
         if a.step == "auth":
             up.auth()
         elif a.step == "upload":
-            up.upload(d)
+            from datetime import datetime
+            when = datetime.fromisoformat(a.publish.replace("Z", "+00:00")) if a.publish else None
+            up.upload(d, publish_at=when)
         else:
             up.set_thumbnail(d)
         return
@@ -50,7 +55,7 @@ def main() -> None:
     ep_path, sc_path = d / "episode.json", d / "script.json"
     if a.step in ("games", "all") and (a.force or not ep_path.exists()):
         from chess_slop.episode import build
-        build(d, n_games=a.games)
+        build(d, n_games=a.games, variant=a.variant)
     if a.step == "games":
         return
     ep = json.loads(ep_path.read_text("utf-8"))

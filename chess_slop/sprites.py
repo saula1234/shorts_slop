@@ -82,6 +82,37 @@ def alien(size: int = 120, glow: bool = True) -> Image.Image:
     return img.resize((size, size), Image.LANCZOS)
 
 
+BOMB_RED = (232, 62, 48)
+
+
+@lru_cache(maxsize=8)
+def bomb_pawn(size: int = 120) -> Image.Image:
+    """Пешка-бомба: красная пешка с тёмной обводкой и горящим фитилём на макушке."""
+    k = 3
+    S = size * k
+    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    f = font("seguisym.ttf", int(S * 0.80))
+    g = GLYPH[chess.PAWN]
+    l, t, r, b = d.textbbox((0, 0), g, font=f, stroke_width=4 * k)
+    x, y = (S - (r - l)) / 2 - l, (S - (b - t)) / 2 - t + S * 0.04
+    sh = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).text((x + 4 * k, y + 5 * k), g, font=f, fill=(0, 0, 0, 110))
+    img.alpha_composite(sh.filter(ImageFilter.GaussianBlur(3 * k)))
+    d.text((x, y), g, font=f, fill=BOMB_RED, stroke_width=4 * k, stroke_fill=(40, 10, 8))
+    # фитиль и искра над головой пешки
+    top = y + t + S * 0.02
+    cx = S / 2
+    d.line([(cx, top + S * 0.06), (cx + S * 0.05, top - S * 0.02), (cx + S * 0.11, top - S * 0.05)],
+           fill=(60, 40, 30), width=4 * k, joint="curve")
+    sx, sy = cx + S * 0.12, top - S * 0.07
+    glow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    ImageDraw.Draw(glow).ellipse((sx - S * 0.08, sy - S * 0.08, sx + S * 0.08, sy + S * 0.08), fill=(255, 200, 60, 200))
+    img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(4 * k)))
+    d.ellipse((sx - S * 0.035, sy - S * 0.035, sx + S * 0.035, sy + S * 0.035), fill=(255, 245, 190))
+    return img.resize((size, size), Image.LANCZOS)
+
+
 def sprite(color: bool, ptype: int, size: int = 120) -> Image.Image:
     """Белый ферзь = инопланетянин."""
     if color == chess.WHITE and ptype == chess.QUEEN:

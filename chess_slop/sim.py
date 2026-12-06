@@ -12,10 +12,14 @@ from chess_slop.variant import AlienRules, play_game
 
 def _worker(args: tuple[dict, list[int], dict]) -> list[dict[str, Any]]:
     rules_d, seeds, kw = args
-    rules = AlienRules(**rules_d)
+    if rules_d.get("variant") == "bomb":
+        from chess_slop.bomb import BombRules, play_game as play
+        rules = BombRules(**rules_d)
+    else:
+        rules, play = AlienRules(**rules_d), play_game
     eng = open_engine(threads=1)
     try:
-        return [play_game(eng, rules, s, **kw).to_dict() for s in seeds]
+        return [play(eng, rules, s, **kw).to_dict() for s in seeds]
     finally:
         eng.quit()
 
