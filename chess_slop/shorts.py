@@ -1,4 +1,4 @@
-"""Shorts для Nerfed Chess из партий выпуска: лучшие концовки → 9:16 → очередь «один в день».
+"""Shorts для Nerfed Chess из партий выпуска: лучшие концовки → 9:16 → общая очередь (2 слота в день).
 
 harvest  — заново прогоняет серии раундов (детерминированно: те же сиды, что при отборе выпуска)
            и вырезает зрелищные отрезки: похищение короля, лучи по крупным фигурам, гибель пришельца.
@@ -17,12 +17,14 @@ from typing import Any
 import chess
 from PIL import Image, ImageDraw
 
-from chess_slop.episode import LADDER, VALUE
-from chess_slop.render import (ALIEN_GREEN, BEAM_ANIM, BG, BOARD, BX, BY, CARD_BG, FPS, GREY, MOVE_ANIM, RED, Line,
-                               Seg, card_alpha, mix_audio, panel_state, render_left, write_wav)
-from chess_slop.script import notable_events
+import chess_slop.render as R
+from chess_slop.episode import LADDERS, VALUE
+from chess_slop.render import (BG, BOARD, BX, BY, CARD_BG, END_REASON, FPS, GREY, MOVE_ANIM, RED, Line, Seg,
+                               _ev_after, _ply_anim, _ply_sounds, accent, card_alpha, hero, mix_audio, panel_state,
+                               render_left, write_wav)
+from chess_slop.script import notable_events, notable_events_bomb
 from chess_slop.sim import run_series
-from chess_slop.sprites import font
+from chess_slop.sprites import bomb_pawn, font
 from chess_slop.voice import SR, ffmpeg_bin, tts
 
 W, H = 1080, 1920
@@ -31,7 +33,8 @@ BOARD_X, BOARD_Y = (W - BOARD_PX) // 2, 470
 PANEL_Y = BOARD_Y + BOARD_PX + 24
 CAP_Y = PANEL_Y + 150
 MAX_PLIES = 18
-PUBLISH_HOUR_UTC = 17  # 12:00 в Нью-Йорке — вечер в Европе
+SLOTS_UTC = (17, 22)  # 12:00 и 17:00 в Нью-Йорке
+MIN_GAP = timedelta(hours=3)
 
 
 # ------------------------------------------------------------------ отбор отрезков
@@ -63,14 +66,46 @@ def _clip_from_game(g: dict, rnd: int) -> dict | None:
             "game": g}
 
 
-def harvest(out: Path, per_round: int = 24, wins_per_round: int = 2, losses: int = 2) -> list[dict]:
+def _clip_from_bomb_game(g: dict, rnd: int) -> dict | None:
+    plies = g["plies"]
+    end = len(plies) - 1
+    blasts = [i for i, p in enumerate(plies) if p.get("blasts")]
+    if g["result"] == "alien_win" and g["reason"] in ("king_exploded", "king_exposed"):
+        start = blasts[-2] - 2 if len(blasts) >= 2 else end - 10
+        kind = "win"
+    elif g["result"] == "stockfish_win":
+        start = (blasts[-1] - 3) if blasts else end - 12
+        kind = "loss"
+    else:
+        return None
+    start = max(0, start)
+    if end - start + 1 > MAX_PLIES:
+        start = end + 1 - MAX_PLIES
+    if plies[start]["side"] != "white":
+        start = max(0, start - 1)
+    seg = plies[start:end + 1]
+    s = 0.0
+    for p in seg:
+        if p.get("blasts"):
+            black = [d for d in p["destroyed"] if d["color"] == "black"]
+            s += 2 + sum(VALUE.get(d["piece"], 0) for d in black) + 2 * max(0, len(black) - 2)
+    s += 8 if kind == "win" else 4
+    s -= 0.4 * max(0, len(seg) - 12)
+    return {"round": rnd, "seed": g["seed"], "start": start, "end": end, "kind": kind, "score": round(s, 1),
+            "game": g, "variant": "bomb"}
+
+
+def harvest(out: Path, per_round: int = 24, wins_per_round: int = 2, losses: int = 2,
+            variant: str = "alien") -> list[dict]:
+    ladder = LADDERS[variant]
+    pick = _clip_from_bomb_game if variant == "bomb" else _clip_from_game
     by_round: list[list[dict]] = []
-    for i, rules in enumerate(LADDER):
+    for i, rules in enumerate(ladder):
         games = run_series(rules, per_round, workers=4, seed0=1000 * (i + 1))
-        cands = [c for g in games if (c := _clip_from_game(g, i))]
+        cands = [c for g in games if (c := pick(g, i))]
         cands.sort(key=lambda c: c["score"], reverse=True)
         picked = [c for c in cands if c["kind"] == "win"][:wins_per_round]
-        picked += [c for c in cands if c["kind"] == "loss"][:losses if i == len(LADDER) - 1 else 0]
+        picked += [c for c in cands if c["kind"] == "loss"][:losses if i == len(ladder) - 1 else 0]
         by_round.append(picked)
         print(f"  раунд {i + 1}: {len(cands)} кандидатов, взято {len(picked)}", flush=True)
     # порядок публикации: по кругу через раунды — соседние ролики не похожи друг на друга
@@ -112,10 +147,35 @@ OUT"). Never repeat a phrase across clips — especially not "king abducted, ali
 reactions, not result summaries. Titles: curiosity, not a description of the result."""
 
 
+SYSTEM_BOMB = """You write YouTube Shorts copy for the channel "Nerfed Chess". Premise: White has only a king and pawns;
+some pawns are secretly BOMBS (shown red with a lit fuse). Stockfish (Black, full army) thinks they are free pawns.
+When a black piece captures a bomb, every non-pawn piece in the blast zone is destroyed — including the capturer and
+the black king. Blowing up the king wins instantly. Each clip is a real game ending. Style: punchy, funny, curiosity
+first, personify Stockfish. Spoken English for TTS: no emojis, no hashtags, no chess notation. Answer strictly in json."""
+
+USER_TMPL_BOMB = """Clips:
+{clips}
+
+Return json: {{"shorts": [{{"id": "s01",
+  "hook": "on-screen text shown the whole clip, 3-7 words, ALL CAPS, e.g. 'STOCKFISH ATE THE WRONG PAWN'",
+  "intro": "spoken in the first 3 seconds, 6-14 words, creates tension",
+  "outro": "spoken at the very end, 3-10 words, punchline",
+  "title": "YouTube title, <= 60 chars, no hashtags",
+  "description": "1 sentence"}}]}}
+One entry per clip, same ids.
+Variety is the most important rule: each short is seen by different strangers in the feed, so each hook must use a
+DIFFERENT angle. Angles to rotate: the trap ("THESE PAWNS ARE BOMBS"), Stockfish's greed ("STOCKFISH LOVES FREE
+PAWNS"), confidence % ("STOCKFISH WAS 95% SURE"), body count ("ONE PAWN, FIVE PIECES GONE"), the king ("WATCH THE
+KING"), the nerf ("ONLY TWO BOMBS LEFT"), the loss ("STOCKFISH FINALLY LEARNED"). Never repeat a phrase across clips.
+Outros are punchlines or reactions, not result summaries. Titles: curiosity, not a description of the result."""
+
+
 def _clip_brief(c: dict) -> str:
     from chess_slop.render import confidence
 
-    r = LADDER[c["round"]]
+    if c.get("variant") == "bomb":
+        return _clip_brief_bomb(c)
+    r = LADDERS["alien"][c["round"]]
     plies = c["game"]["plies"]
     ev = [e for e in notable_events(c["game"]) if c["start"] <= e["ply"] <= c["end"]]
     fen0 = plies[c["start"] - 1]["fen_after"] if c["start"] else c["game"]["start_fen"]
@@ -128,20 +188,39 @@ def _clip_brief(c: dict) -> str:
     return "\n".join(lines)
 
 
+def _clip_brief_bomb(c: dict) -> str:
+    from chess_slop.render import confidence
+
+    r = LADDERS["bomb"][c["round"]]
+    plies = c["game"]["plies"]
+    ev = [e for e in notable_events_bomb(c["game"]) if c["start"] <= e["ply"] <= c["end"]]
+    fen0 = plies[c["start"] - 1]["fen_after"] if c["start"] else c["game"]["start_fen"]
+    black0 = sum(1 for pc in chess.Board(fen0).piece_map().values() if pc.color == chess.BLACK)
+    conf = confidence(max(-3000, min(3000, plies[c["end"] - 1]["eval_white"])))
+    n = 2 * r.radius + 1
+    end = "BOMBS WIN (black king blown up)" if c["kind"] == "win" else "STOCKFISH WINS (bombs ran out / checkmate)"
+    lines = [f'{c["id"]}: round {c["round"] + 1}, {r.bombs} bombs, blast {n}x{n}; Black has {black0}/16 pieces at '
+             f'clip start; Stockfish confidence right before the final move: {conf}%; ends with {end}']
+    lines += [f"   - {e['event']}" for e in ev]
+    return "\n".join(lines)
+
+
 def write_copy(out: Path) -> list[dict]:
     from shorts_slop.config import Settings
     from shorts_slop.llm import LLM
 
     clips = json.loads((out / "clips.json").read_text("utf-8"))
     llm = LLM(Settings.from_env())
-    data = llm.json(SYSTEM, USER_TMPL.format(clips="\n".join(_clip_brief(c) for c in clips)),
+    bomb = clips and clips[0].get("variant") == "bomb"
+    system, tmpl = (SYSTEM_BOMB, USER_TMPL_BOMB) if bomb else (SYSTEM, USER_TMPL)
+    data = llm.json(system, tmpl.format(clips="\n".join(_clip_brief(c) for c in clips)),
                     temperature=1.0, max_tokens=12000, thinking=True)
     by_id = {s["id"]: s for s in data.get("shorts", [])}
     for c in clips:
         c["copy"] = by_id.get(c["id"])
     clips = [c for c in clips if c.get("copy")]
     (out / "clips.json").write_text(json.dumps(clips, ensure_ascii=False), "utf-8")
-    print(llm.report())
+    print(llm.report().encode("ascii", "replace").decode())
     return clips
 
 
@@ -162,7 +241,9 @@ def _wrap(d: ImageDraw.ImageDraw, text: str, f, maxw: int) -> list[str]:
 class ShortRenderer:
     def __init__(self, clip: dict, cache: Path):
         self.c = clip
-        rules = LADDER[clip["round"]]
+        self.variant = clip.get("variant", "alien")
+        R.VARIANT = self.variant
+        rules = LADDERS[self.variant][clip["round"]]
         self.rules = rules.to_dict()
         self.ep = {"rounds": [{"no": clip["round"] + 1, "rules": self.rules, "nerf": ""}]}
         self.segs: list[Seg] = []
@@ -173,7 +254,8 @@ class ShortRenderer:
         s0 = clip["start"]
         fen = plies[s0 - 1]["fen_after"] if s0 > 0 else g["start_fen"]
         ev = plies[s0 - 1]["eval_white"] if s0 > 0 else plies[0]["eval_white"]
-        charge = plies[s0 - 1]["charge"] if s0 > 0 else rules.charge_every
+        charge = plies[s0 - 1]["charge"] if s0 > 0 else getattr(rules, "charge_every", 0)
+        bombs = tuple(plies[s0 - 1].get("bombs", ()) if s0 > 0 else g.get("start_bombs", ()))
         wm = sum(1 for p in plies[:s0] if p["side"] == "white")
 
         def say(text: str, at: float) -> float:
@@ -184,32 +266,36 @@ class ShortRenderer:
 
         t = 0.0
         self.segs.append(Seg("card", t, 0, fen, dur=0.7, card_for=0.0, eval_before=ev, charge_before=charge,
-                             white_moves_before=wm))
+                             white_moves_before=wm, bombs=bombs))
         intro_end = say(cp["intro"], 0.15)
         t = 0.7
         last = None
         for i in range(s0, clip["end"] + 1):
             p = plies[i]
-            beam = p["kind"] == "beam"
-            anim = BEAM_ANIM if beam else MOVE_ANIM * 0.9
-            dur = anim + (0.2 if beam else 0.14)
+            special = p["kind"] == "beam" or bool(p.get("blasts"))
+            anim = _ply_anim(p, False) if special else MOVE_ANIM * 0.9
+            dur = anim + (0.2 if special else 0.14)
             if i == clip["end"]:
                 dur += 0.7
             self.segs.append(Seg("ply", t, 0, fen, dur=dur, ply=p, idx=i, anim=anim, eval_before=ev,
-                                 charge_before=charge, white_moves_before=wm, last_move=last))
-            self.sounds.append((t, "beam") if beam else (t + anim * 0.9, "capture" if p["captured"] else "move"))
-            if p["note"] in ("check", "checkmate"):
-                self.sounds.append((t + anim + 0.05, "check"))
+                                 charge_before=charge, white_moves_before=wm, last_move=last, bombs=bombs))
+            _ply_sounds(self.sounds, t, p, anim)
             t += dur
-            fen, ev, charge = p["fen_after"], p["eval_white"], p["charge"]
-            last = (chess.parse_square(p["uci"][:2]), chess.parse_square(p["uci"][2:4]), beam)
+            fen, ev, charge = p["fen_after"], _ev_after(p), p["charge"]
+            bombs = tuple(p.get("bombs", ()))
+            last = (chess.parse_square(p["uci"][:2]), chess.parse_square(p["uci"][2:4]), special)
             wm += p["side"] == "white"
         t = max(t, intro_end + 0.3)
         win = clip["kind"] == "win"
-        end = Seg("end", t, 0, fen, title="ALIEN WINS" if win else "STOCKFISH WINS",
-                  subtitle="king abducted" if win else "the alien has fallen",
-                  accent=ALIEN_GREEN if win else RED, eval_before=ev, charge_before=charge,
-                  white_moves_before=wm, last_move=last)
+        bomb = self.variant == "bomb"
+        if win:
+            title = f"{hero()} WIN{'' if bomb else 'S'}"
+            sub = END_REASON.get(g["reason"], g["reason"].replace("_", " "))
+        else:
+            title, sub = "STOCKFISH WINS", ("the bombs ran out" if bomb else "the alien has fallen")
+        end = Seg("end", t, 0, fen, title=title, subtitle=sub,
+                  accent=accent() if win else RED, eval_before=ev, charge_before=charge,
+                  white_moves_before=wm, last_move=last, bombs=bombs)
         self.sounds.append((t, "win" if win else "lose"))
         out_end = say(cp["outro"], t + 0.35)
         end.dur = max(1.8, out_end - t + 0.6)
@@ -218,6 +304,7 @@ class ShortRenderer:
 
     # --- кадр
     def _board(self, s: Seg, tl: float) -> Image.Image:
+        R.VARIANT = self.variant
         img = render_left(s, tl, self.rules, None)
         crop = img.crop((BX - 14, BY - 14, BX + BOARD + 14, BY + BOARD + 14))
         return crop.resize((BOARD_PX, BOARD_PX), Image.BILINEAR)
@@ -241,10 +328,14 @@ class ShortRenderer:
         lh = size * 1.08
         y = (BOARD_Y - 30 - len(rows) * lh) / 2 + 40
         for i, row in enumerate(rows):
-            d.text((W / 2, y + i * lh), row, font=f, fill=(255, 255, 255) if i % 2 == 0 else ALIEN_GREEN,
+            d.text((W / 2, y + i * lh), row, font=f, fill=(255, 255, 255) if i % 2 == 0 else accent(),
                    anchor="ma", stroke_width=5, stroke_fill=(0, 0, 0))
-        r = LADDER[self.c["round"]]
-        chip = f"ROUND {self.c['round'] + 1}  ·  BEAM RANGE {r.beam_range}  ·  RECHARGE {r.charge_every}"
+        r = LADDERS[self.variant][self.c["round"]]
+        if self.variant == "bomb":
+            n = 2 * r.radius + 1
+            chip = f"ROUND {self.c['round'] + 1}  ·  {r.bombs} BOMBS  ·  BLAST {n}\u00d7{n}"
+        else:
+            chip = f"ROUND {self.c['round'] + 1}  ·  BEAM RANGE {r.beam_range}  ·  RECHARGE {r.charge_every}"
         d.text((W / 2, BOARD_Y - 56), chip, font=font("segoeuib.ttf", 34), fill=GREY, anchor="ma")
         return img
 
@@ -255,16 +346,29 @@ class ShortRenderer:
         x0, x1 = BOARD_X, BOARD_X + BOARD_PX
         d.rounded_rectangle((x0, 0, x1, 126), 18, fill=CARD_BG)
         lab = font("segoeui.ttf", 26)
-        # заряд луча
-        d.text((x0 + 26, 14), "BEAM", font=lab, fill=GREY)
-        gap, mw = 8, 300
-        segw = (mw - gap * (every - 1)) / every
-        for i in range(every):
-            sx = x0 + 26 + i * (segw + gap)
-            d.rounded_rectangle((sx, 52, sx + segw, 84), 8, fill=ALIEN_GREEN if 0 <= i < charge else (55, 58, 78))
-        status = "ALIEN LOST" if charge < 0 else ("READY!" if charge >= every else f"{charge}/{every}")
-        d.text((x0 + 26 + mw + 20, 44), status, font=font("impact.ttf", 44),
-               fill=RED if charge < 0 else (ALIEN_GREEN if charge >= every else GREY))
+        if self.variant == "bomb":
+            # оставшиеся бомбы: иконки, погасшие — прозрачные
+            d.text((x0 + 26, 14), "BOMBS LEFT", font=lab, fill=GREY)
+            sz = int(min(52, 300 / max(1, every)))
+            for i in range(every):
+                ic = bomb_pawn(sz)
+                if i >= charge:
+                    ic = ic.copy()
+                    ic.putalpha(ic.getchannel("A").point(lambda v: v // 5))
+                img.paste(ic, (int(x0 + 20 + i * sz), 46), ic)
+            d.text((x0 + 26 + 300 + 20, 44), "ALL GONE" if charge <= 0 else f"{charge} LEFT",
+                   font=font("impact.ttf", 44), fill=RED if charge <= 0 else accent())
+        else:
+            # заряд луча
+            d.text((x0 + 26, 14), "BEAM", font=lab, fill=GREY)
+            gap, mw = 8, 300
+            segw = (mw - gap * (every - 1)) / every
+            for i in range(every):
+                sx = x0 + 26 + i * (segw + gap)
+                d.rounded_rectangle((sx, 52, sx + segw, 84), 8, fill=accent() if 0 <= i < charge else (55, 58, 78))
+            status = "ALIEN LOST" if charge < 0 else ("READY!" if charge >= every else f"{charge}/{every}")
+            d.text((x0 + 26 + mw + 20, 44), status, font=font("impact.ttf", 44),
+                   fill=RED if charge < 0 else (accent() if charge >= every else GREY))
         # уверенность Stockfish
         cx = x0 + 560
         d.text((cx, 14), "STOCKFISH CONFIDENCE", font=lab, fill=GREY)
@@ -272,7 +376,7 @@ class ShortRenderer:
         fw = (x1 - 120 - cx) * conf / 100
         if fw > 6:
             d.rounded_rectangle((cx, 58, cx + fw, 84), 10, fill=RED)
-        d.text((x1 - 22, 40), f"{conf}%", font=font("impact.ttf", 50), fill=RED if conf >= 50 else ALIEN_GREEN,
+        d.text((x1 - 22, 40), f"{conf}%", font=font("impact.ttf", 50), fill=RED if conf >= 50 else accent(),
                anchor="ra")
         # субтитры
         li, wi = cap
@@ -297,7 +401,7 @@ class ShortRenderer:
                 tw = sum(f.getlength(words[i] + " ") for i in row)
                 xx = W / 2 - tw / 2
                 for i in row:
-                    d.text((xx, y), words[i], font=f, fill=ALIEN_GREEN if i == wi else (255, 255, 255),
+                    d.text((xx, y), words[i], font=f, fill=accent() if i == wi else (255, 255, 255),
                            stroke_width=3, stroke_fill=(0, 0, 0))
                     xx += f.getlength(words[i] + " ")
                 y += 72
@@ -312,6 +416,7 @@ class ShortRenderer:
         return (-1, -1)
 
     def frame(self, t: float) -> Image.Image:
+        R.VARIANT = self.variant
         si = max(i for i, s in enumerate(self.segs) if s.start <= t)
         s = self.segs[si]
         img = Image.new("RGB", (W, H), BG)
@@ -329,6 +434,7 @@ class ShortRenderer:
                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
                "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-c:a", "aac", "-b:a", "160k", "-ar", str(SR),
                "-movflags", "+faststart", "-shortest", str(out_mp4)]
+        R.VARIANT = self.variant
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
         frame = Image.new("RGB", (W, H), BG)
         frame.paste(self._top(), (0, 0))
@@ -373,49 +479,87 @@ def render_all(out: Path, only: str | None = None) -> None:
         print(f"  {c['id']}: {r.total:.1f} c, раунд {c['round'] + 1}, {c['kind']} — {c['copy']['title']}", flush=True)
 
 
-# ------------------------------------------------------------------ загрузка (по одному в день)
+# ------------------------------------------------------------------ загрузка (общая очередь, 2 слота в день)
 
-def _next_slot(state: dict) -> datetime:
+def _queues(base: Path) -> list[dict]:
+    """Все выпуски с готовыми Shorts: состояние, очередь и «не раньше» (публикация полного ролика)."""
+    qs = []
+    for ep in sorted(base.glob("ep*")):
+        out = ep / "shorts"
+        if not (out / "clips.json").exists():
+            continue
+        state_p = out / "uploaded.json"
+        state = json.loads(state_p.read_text("utf-8")) if state_p.exists() else {}
+        clips = [c for c in json.loads((out / "clips.json").read_text("utf-8"))
+                 if c["id"] not in state and (out / f"{c['id']}.mp4").exists()]
+        full = json.loads((ep / "upload.json").read_text("utf-8")) if (ep / "upload.json").exists() else None
+        qs.append({"out": out, "state_p": state_p, "state": state, "clips": clips, "full": full,
+                   "not_before": datetime.fromisoformat(full["publish_at"]) if full and full.get("publish_at") else None})
+    return qs
+
+
+def _busy_times(qs: list[dict]) -> list[datetime]:
+    ts = [datetime.fromisoformat(v["publish_at"]) for q in qs for v in q["state"].values()]
+    ts += [q["not_before"] for q in qs if q["not_before"]]  # в момент выхода большого ролика шортс не ставим
+    return ts
+
+
+def _next_slot(busy: list[datetime], not_before: datetime | None) -> datetime:
     now = datetime.now(timezone.utc)
-    last = max((datetime.fromisoformat(v["publish_at"]) for v in state.values()), default=None)
-    slot = now.replace(hour=PUBLISH_HOUR_UTC, minute=0, second=0, microsecond=0)
-    while slot < now + timedelta(minutes=45) or (last and slot < last + timedelta(hours=20)):
-        slot += timedelta(days=1)
-    return slot
+    lo = max(now + timedelta(minutes=45), not_before or now)
+    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    while True:
+        for h in SLOTS_UTC:
+            slot = day.replace(hour=h)
+            if slot >= lo and all(abs(slot - b) >= MIN_GAP for b in busy):
+                return slot
+        day += timedelta(days=1)
 
 
-def upload_next(out: Path, n: int = 1) -> int:
-    """Загружает до n следующих Shorts из очереди с отложенной публикацией (по одному на день)."""
+def upload_next(base: Path, n: int = 2) -> int:
+    """Загружает до n следующих Shorts по всем выпускам: очереди чередуются, каждый — в ближайший свободный слот,
+    шортсы выпуска — не раньше публикации его полного ролика."""
     from chess_slop.upload import CATEGORY_GAMING, CHANNEL_TITLE, chess_settings
     from shorts_slop.uploader import channel_title, get_credentials, upload_video
 
-    state_p = out / "uploaded.json"
-    state = json.loads(state_p.read_text("utf-8")) if state_p.exists() else {}
-    clips = [c for c in json.loads((out / "clips.json").read_text("utf-8"))
-             if c["id"] not in state and (out / f"{c['id']}.mp4").exists()]
-    if not clips:
+    if (base / "clips.json").exists():  # передали папку shorts одного выпуска
+        base = base.parent.parent
+    qs = [q for q in _queues(base) if q["clips"]]
+    if not qs:
         print("Очередь шахматных Shorts пуста")
         return 0
     creds = get_credentials(chess_settings())
     if channel_title(creds) != CHANNEL_TITLE:
         raise RuntimeError("Токен не от Nerfed Chess — python -m chess_slop auth")
-    full = out.parent / "upload.json"
-    full_url = f"https://youtu.be/{json.loads(full.read_text('utf-8'))['video_id']}" if full.exists() else ""
-    done = 0
-    for c in clips[:n]:
+    all_qs = _queues(base)
+    busy = _busy_times(all_qs)
+    done, k = 0, 0
+    while done < n and any(q["clips"] for q in qs):
+        # заполняем ближайший свободный слот; если он подходит нескольким выпускам — тому, что дольше не выходил
+        live = [q for q in qs if q["clips"]]
+
+        def last_pub(q: dict) -> datetime:
+            return max((datetime.fromisoformat(v["publish_at"]) for v in q["state"].values()),
+                       default=datetime.min.replace(tzinfo=timezone.utc))
+
+        q = min(live, key=lambda q: (_next_slot(busy, q["not_before"]), last_pub(q)))
+        c = q["clips"].pop(0)
         cp = c["copy"]
+        bomb = c.get("variant") == "bomb"
         desc = cp["description"]
-        if full_url:
-            desc += f"\n\nFull video — every round, every nerf: {full_url}"
+        if q["full"]:
+            desc += f"\n\nFull video — every round, every nerf: https://youtu.be/{q['full']['video_id']}"
         desc += "\n\n#chess #stockfish #shorts"
-        slot = _next_slot(state)
-        vid = upload_video(creds, out / f"{c['id']}.mp4", cp["title"][:95], desc,
-                           ["chess", "stockfish", "chess but", "chess variant", "alien chess", "nerfed chess"],
+        tags = ["chess", "stockfish", "chess but", "chess variant", "nerfed chess"]
+        tags += ["bomb chess", "atomic chess", "exploding pawns"] if bomb else ["alien chess"]
+        slot = _next_slot(busy, q["not_before"])
+        vid = upload_video(creds, q["out"] / f"{c['id']}.mp4", cp["title"][:95], desc, tags,
                            CATEGORY_GAMING, privacy="private", publish_at=slot, language="en")
-        state[c["id"]] = {"video_id": vid, "publish_at": slot.isoformat(), "title": cp["title"]}
-        state_p.write_text(json.dumps(state, ensure_ascii=False, indent=1), "utf-8")
-        print(f"  {c['id']} → https://youtu.be/{vid}, публикация {slot.astimezone():%d.%m %H:%M}")
+        q["state"][c["id"]] = {"video_id": vid, "publish_at": slot.isoformat(), "title": cp["title"]}
+        q["state_p"].write_text(json.dumps(q["state"], ensure_ascii=False, indent=1), "utf-8")
+        busy.append(slot)
+        print(f"  {q['out'].parent.name}/{c['id']} → https://youtu.be/{vid}, публикация {slot.astimezone():%d.%m %H:%M}")
         done += 1
-    left = len(clips) - done
+    left = sum(len(q["clips"]) for q in qs)
     print(f"В очереди осталось: {left}")
     return done

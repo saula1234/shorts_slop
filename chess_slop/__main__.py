@@ -21,7 +21,7 @@ def main() -> None:
     ap.add_argument("--to", dest="t1", type=float, default=None, help="рендер до секунды")
     ap.add_argument("--at", type=str, default="", help="секунды для stills через запятую")
     ap.add_argument("--force", action="store_true", help="пересчитать шаг, даже если есть кеш")
-    ap.add_argument("--n", type=int, default=1, help="shorts-upload: сколько загрузить за запуск")
+    ap.add_argument("--n", type=int, default=2, help="shorts-upload: сколько загрузить за запуск")
     ap.add_argument("--publish", type=str, default=None,
                     help="upload: время публикации ISO, напр. 2026-12-08T17:00Z (иначе через 20 мин)")
     ap.add_argument("--only", type=str, default=None, help="shorts: перерендерить один ролик (s01…)")
@@ -31,10 +31,12 @@ def main() -> None:
         from chess_slop import shorts as sh
         out = d / "shorts"
         if a.step == "shorts-upload":
-            sh.upload_next(out, a.n)
+            # d — папка выпуска или data/chess: очередь общая для всех выпусков
+            sh.upload_next(d if (d / "shorts").exists() is False else d.parent, a.n)
             return
         if a.force or not (out / "clips.json").exists():
-            sh.harvest(out)
+            ep = json.loads((d / "episode.json").read_text("utf-8"))
+            sh.harvest(out, variant=ep.get("variant", "alien"))
         if a.force or not any("copy" in c for c in json.loads((out / "clips.json").read_text("utf-8"))):
             sh.write_copy(out)
         sh.render_all(out, a.only)

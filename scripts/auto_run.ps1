@@ -55,10 +55,11 @@ if ($code -ne 0) {
     & "$root\.venv\Scripts\python.exe" -c "import sys; from shorts_slop.notify import toast; toast('Chat Was Right: прогон упал', 'Код ' + sys.argv[1] + '. Лог: ' + sys.argv[2])" $code $log
 }
 
-# Nerfed Chess: один Short в день из очереди (публикация отложенная, ~на 3 дня вперёд).
+# Nerfed Chess: два Shorts в день из общей очереди всех выпусков (слоты 17:00 и 22:00 UTC, отложенная публикация;
+# шортсы выпуска не раньше выхода его полного ролика).
 # Падает обычно из-за истёкшего токена (режим Testing, 7 дней) — тогда уведомление.
 "=== chess shorts ===" | Out-File -FilePath $log -Encoding utf8 -Append
-& "$root\.venv\Scripts\python.exe" -m chess_slop shorts-upload data/chess/ep1 *>&1 | Out-File -FilePath $log -Encoding utf8 -Append
+& "$root\.venv\Scripts\python.exe" -m chess_slop shorts-upload data/chess --n 2 *>&1 | Out-File -FilePath $log -Encoding utf8 -Append
 if ($LASTEXITCODE -ne 0) {
     & "$root\.venv\Scripts\python.exe" -c "from shorts_slop.notify import toast; toast('Nerfed Chess: Shorts не загрузился', 'Скорее всего истёк токен: python -m chess_slop auth')"
 }
