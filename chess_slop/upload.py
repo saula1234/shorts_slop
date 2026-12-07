@@ -46,7 +46,8 @@ def chapters(ep: dict, script: dict, work: Path) -> list[str]:
     from chess_slop.render import Renderer
 
     r = Renderer(ep, script, work)
-    out = ["0:00 The alien vs Stockfish"]
+    who = {"bomb": "The bomb pawns", "villain": "Endgame"}.get(ep.get("variant"), "The alien")
+    out = [f"0:00 {who} vs Stockfish"]
     for s in r.segs:
         if s.kind == "card" and s.title.startswith("ROUND"):
             rnd = ep["rounds"][s.rnd]
@@ -59,7 +60,7 @@ def chapters(ep: dict, script: dict, work: Path) -> list[str]:
 
 def build_description(ep: dict, script: dict, work: Path) -> str:
     parts = [script.get("description", "").strip(), "", *chapters(ep, script, work), "",
-             "Every game is real: the alien's moves are picked by a program, Black is played by Stockfish.",
+             "Every game is real: White's moves are picked by a program, Black is played by Stockfish.",
              "", HASHTAGS]
     return "\n".join(parts)[:4900]
 

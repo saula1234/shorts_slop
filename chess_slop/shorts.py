@@ -197,7 +197,7 @@ def _clip_brief(c: dict) -> str:
 
 
 SYSTEM_VILLAIN = """You write YouTube Shorts copy for the channel "Nerfed Chess". Premise: White has ONLY a king, but he is
-a SUPERVILLAIN (dark purple, glowing eyes). Stockfish (Black, full army) thinks it's a lonely ordinary king. Secret
+a SUPERVILLAIN named ENDGAME (iron prison mask, green hood, glowing purple eyes). Stockfish (Black, full army) thinks it's a lonely ordinary king. Secret
 power: MIND CONTROL — when charged, he turns a nearby black piece white and it fights for him (purple aura).
 Mind-controlling the black king wins instantly. Each clip is a real game ending. Original villain — never mention any
 movie, comic, studio or existing character. Style: punchy, funny, curiosity first, betrayal jokes, personify Stockfish.
@@ -297,7 +297,7 @@ class ShortRenderer:
         fen = plies[s0 - 1]["fen_after"] if s0 > 0 else g["start_fen"]
         ev = plies[s0 - 1]["eval_white"] if s0 > 0 else plies[0]["eval_white"]
         charge = plies[s0 - 1]["charge"] if s0 > 0 else getattr(rules, "charge_every", 0)
-        bombs = tuple(plies[s0 - 1].get("bombs", ()) if s0 > 0 else g.get("start_bombs", ()))
+        bombs = tuple(R.marks(plies[s0 - 1]) if s0 > 0 else g.get("start_bombs", ()))
         wm = sum(1 for p in plies[:s0] if p["side"] == "white")
 
         def say(text: str, at: float) -> float:
@@ -314,7 +314,7 @@ class ShortRenderer:
         last = None
         for i in range(s0, clip["end"] + 1):
             p = plies[i]
-            special = p["kind"] == "beam" or bool(p.get("blasts"))
+            special = R.special(p)
             anim = _ply_anim(p, False) if special else MOVE_ANIM * 0.9
             dur = anim + (0.2 if special else 0.14)
             if i == clip["end"]:
@@ -324,7 +324,7 @@ class ShortRenderer:
             _ply_sounds(self.sounds, t, p, anim)
             t += dur
             fen, ev, charge = p["fen_after"], _ev_after(p), p["charge"]
-            bombs = tuple(p.get("bombs", ()))
+            bombs = tuple(R.marks(p))
             last = (chess.parse_square(p["uci"][:2]), chess.parse_square(p["uci"][2:4]), special)
             wm += p["side"] == "white"
         t = max(t, intro_end + 0.3)

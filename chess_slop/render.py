@@ -46,7 +46,7 @@ def accent() -> tuple:
 
 
 def hero() -> str:
-    return {"bomb": "BOMBS", "villain": "VILLAIN"}.get(VARIANT, "ALIEN")
+    return {"bomb": "BOMBS", "villain": "ENDGAME"}.get(VARIANT, "ALIEN")
 
 
 SPECIAL_KINDS = ("beam", "control")
@@ -209,7 +209,7 @@ def build_timeline(ep: dict[str, Any], script: dict[str, Any], cache: Path):
             last = (chess.parse_square(p["uci"][:2]), chess.parse_square(p["uci"][2:4]), special(p))
             wm += p["side"] == "white"
 
-    title = f"{r0['rules']['bombs']} BOMBS vs STOCKFISH" if bomb else f"1 {hero()} vs STOCKFISH"
+    title = f"{r0['rules']['bombs']} BOMBS vs STOCKFISH" if bomb else         f"{hero()} vs STOCKFISH" if VARIANT == "villain" else f"1 {hero()} vs STOCKFISH"
     intro = Seg("card", t, 0, g0["start_fen"], title=title,
                 subtitle="every win = NERF", accent=accent(), card_for=3.0,
                 eval_before=g0["plies"][0]["eval_white"], charge_before=charge0(r0["rules"]),

@@ -268,7 +268,7 @@ def notable_events_villain(game: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 SYSTEM_VILLAIN = """You write narration for a YouTube video in the "Chess, but..." genre (think Chesslitics / ChessBattle style).
-Premise: White has ONLY a king — but the king is a SUPERVILLAIN (viewers see him dark purple with glowing eyes).
+Premise: White has ONLY a king — but the king is a SUPERVILLAIN named ENDGAME (viewers see an iron prison mask under a green hood, glowing purple eyes).
 Stockfish (playing Black with the full army of 16) thinks it is an ordinary lonely king. Secret power: MIND CONTROL —
 when charged, instead of moving, the villain takes over any black piece within N squares: it turns white and fights
 for him as a "minion" (purple aura). Mind-controlling the black KING = instant win. After each use it recharges for
