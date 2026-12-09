@@ -59,7 +59,7 @@ if ($code -ne 0) {
 # шортсы выпуска не раньше выхода его полного ролика).
 # Падает обычно из-за истёкшего токена (режим Testing, 7 дней) — тогда уведомление.
 "=== chess shorts ===" | Out-File -FilePath $log -Encoding utf8 -Append
-& "$root\.venv\Scripts\python.exe" -m chess_slop shorts-upload data/chess --n 2 *>&1 | Out-File -FilePath $log -Encoding utf8 -Append
+& "$root\.venv\Scripts\python.exe" -m chess_slop shorts-upload data/chess --n 3 *>&1 | Out-File -FilePath $log -Encoding utf8 -Append
 if ($LASTEXITCODE -ne 0) {
     & "$root\.venv\Scripts\python.exe" -c "from shorts_slop.notify import toast; toast('Nerfed Chess: Shorts не загрузился', 'Скорее всего истёк токен: python -m chess_slop auth')"
 }

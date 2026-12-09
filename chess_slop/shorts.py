@@ -33,7 +33,7 @@ BOARD_X, BOARD_Y = (W - BOARD_PX) // 2, 470
 PANEL_Y = BOARD_Y + BOARD_PX + 24
 CAP_Y = PANEL_Y + 150
 MAX_PLIES = 18
-SLOTS_UTC = (17, 22)  # 12:00 и 17:00 в Нью-Йорке
+SLOTS_UTC = (14, 17, 22)  # 9:00, 12:00 и 17:00 в Нью-Йорке
 MIN_GAP = timedelta(hours=3)
 # призыв в конце: голосом + плашка вместо хука (вариант выбирается по id ролика)
 CTA_LINES = ["The full series, with every nerf, is on the channel.",
