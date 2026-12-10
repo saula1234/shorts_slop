@@ -16,7 +16,7 @@ def main() -> None:
                                        "shorts", "shorts-upload"])
     ap.add_argument("dir", type=Path, nargs="?", default=Path("data/chess/ep1"))
     ap.add_argument("--games", type=int, default=24, help="партий на раунд при отборе")
-    ap.add_argument("--variant", choices=["alien", "bomb", "villain"], default="alien", help="games: какая механика")
+    ap.add_argument("--variant", choices=["alien", "bomb", "villain", "multiverse"], help="games: какая механика")
     ap.add_argument("--from", dest="t0", type=float, default=0.0, help="рендер с секунды")
     ap.add_argument("--to", dest="t1", type=float, default=None, help="рендер до секунды")
     ap.add_argument("--at", type=str, default="", help="секунды для stills через запятую")
@@ -27,6 +27,21 @@ def main() -> None:
     ap.add_argument("--only", type=str, default=None, help="shorts: перерендерить один ролик (s01…)")
     a = ap.parse_args()
     d: Path = a.dir
+    episode_path = d / "episode.json"
+    if a.step in ("games", "script", "stills", "render", "all", "shorts"):
+        variant = a.variant or "alien"
+        if episode_path.exists() and not (a.force and a.variant and a.step in ("games", "all")):
+            variant = json.loads(episode_path.read_text("utf-8")).get("variant", variant)
+        if variant == "multiverse":
+            from chess_slop.multiverse import build
+
+            if a.step in ("games", "all") and (a.force or not episode_path.exists()):
+                build(d, games=a.games)
+            if a.step != "games":
+                from chess_slop.multiverse_video import produce
+
+                produce(a)
+            return
     if a.step in ("shorts", "shorts-upload"):
         from chess_slop import shorts as sh
         out = d / "shorts"
@@ -57,7 +72,7 @@ def main() -> None:
     ep_path, sc_path = d / "episode.json", d / "script.json"
     if a.step in ("games", "all") and (a.force or not ep_path.exists()):
         from chess_slop.episode import build
-        build(d, n_games=a.games, variant=a.variant)
+        build(d, n_games=a.games, variant=a.variant or "alien")
     if a.step == "games":
         return
     ep = json.loads(ep_path.read_text("utf-8"))

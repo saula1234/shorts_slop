@@ -609,14 +609,16 @@ def upload_next(base: Path, n: int = 2) -> int:
         q = min(live, key=lambda q: (_next_slot(busy, q["not_before"]), last_pub(q)))
         c = q["clips"].pop(0)
         cp = c["copy"]
-        bomb = c.get("variant") == "bomb"
+        variant = c.get("variant")
         desc = cp["description"]
         if q["full"]:
-            desc += f"\n\nFull video — every round, every nerf: https://youtu.be/{q['full']['video_id']}"
+            label = "Full episode" if variant == "multiverse" else "Full video — every round, every nerf"
+            desc += f"\n\n{label}: https://youtu.be/{q['full']['video_id']}"
         desc += "\n\n#chess #stockfish #shorts"
         tags = ["chess", "stockfish", "chess but", "chess variant", "nerfed chess"]
         tags += {"bomb": ["bomb chess", "atomic chess", "exploding pawns"],
-                 "villain": ["supervillain chess", "mind control chess", "villain king"]}.get(c.get("variant"),
+                 "villain": ["supervillain chess", "mind control chess", "villain king"],
+                 "multiverse": ["chess multiverse", "endgame"]}.get(variant,
                                                                                          ["alien chess"])
         slot = _next_slot(busy, q["not_before"])
         vid = upload_video(creds, q["out"] / f"{c['id']}.mp4", cp["title"][:95], desc, tags,

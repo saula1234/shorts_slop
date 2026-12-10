@@ -43,6 +43,15 @@ def _ts(sec: float) -> str:
 
 def chapters(ep: dict, script: dict, work: Path) -> list[str]:
     """Главы YouTube: 0:00 + начало каждого раунда + итог (тайминги из таймлайна рендера, TTS из кеша)."""
+    if ep.get("variant") == "multiverse":
+        chapters_out = []
+        previous = -10
+        for start, label in json.loads((work / "chapters.json").read_text("utf-8")):
+            if int(start) >= previous + 10:
+                chapters_out.append(f"{_ts(start)} {label}")
+                previous = int(start)
+        return chapters_out
+
     from chess_slop.render import Renderer
 
     r = Renderer(ep, script, work)
